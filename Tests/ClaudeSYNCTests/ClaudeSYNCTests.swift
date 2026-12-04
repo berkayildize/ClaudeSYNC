@@ -870,6 +870,214 @@ final class ClaudeSYNCTests: XCTestCase {
         XCTAssertEqual(u.source, .planHistory)
     }
 
+    func testClaudeTranscriptExtractorCleansBoilerplateExtractsFilesAndWrites0600Markdown() throws {
+        let jsonlURL = tempRoot.appendingPathComponent("session-1234.jsonl")
+        let lines = [
+            #"{"type":"user","isMeta":true,"message":{"role":"user","content":"ignored meta"}}"#,
+            #"{"type":"user","isSidechain":true,"message":{"role":"user","content":"ignored sidechain"}}"#,
+            #"{"type":"user","isSidechain":false,"timestamp":"2026-12-04T18:00:00Z","message":{"role":"user","content":"<system-reminder>internal note</system-reminder>\nBuild the SwiftUI export sheet cleanly."}}"#,
+            #"{"type":"assistant","isSidechain":false,"timestamp":"2026-12-04T18:00:05Z","message":{"role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"secret"},{"type":"tool_use","name":"Edit","input":{"file_path":"/Users/demo/app/Sources/Sheet.swift"}},{"type":"text","text":"I created Sheet.swift with Codex and Antigravity targets."}]}}"#,
+            #"{"type":"user","isSidechain":false,"timestamp":"2026-12-04T18:01:00Z","message":{"role":"user","content":[{"type":"tool_result","content":"ok"}]}}"#,
+            #"{"type":"user","isSidechain":false,"timestamp":"2026-12-04T18:02:00Z","message":{"role":"user","content":"Now add unit tests."}}"#
+        ]
+        try Data(lines.joined(separator: "\n").utf8).write(to: jsonlURL)
+
+        let card = ClaudeSessionCard(
+            sessionId: "local_abc12345",
+            cliSessionId: "cli-1234",
+            title: "SwiftUI Export Sheet",
+            cwd: "/Users/demo/app",
+            model: nil,
+            completedTurns: 12,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            lastFocusedAt: Date(),
+            isArchived: false,
+            filePath: tempRoot.appendingPathComponent("local_abc12345.json"),
+            fileModDate: Date(),
+            transcriptPath: jsonlURL,
+            transcriptSizeBytes: 512,
+            isLiveRunning: false
+        )
+
+        let handoffsDir = tempRoot.appendingPathComponent("handoffs", isDirectory: true)
+        let extractor = ClaudeTranscriptExtractor(handoffRootDir: handoffsDir)
+        let extracted = extractor.extract(from: card)
+
+        XCTAssertEqual(extracted.turns.count, 3)
+        XCTAssertEqual(extracted.turns[0].role, .user)
+        XCTAssertEqual(extracted.turns[0].text, "Build the SwiftUI export sheet cleanly.")
+        XCTAssertEqual(extracted.turns[1].role, .assistant)
+        XCTAssertEqual(extracted.turns[1].toolsUsed, ["Edit"])
+        XCTAssertEqual(extracted.turns[2].text, "Now add unit tests.")
+        XCTAssertEqual(extracted.model, "claude-opus-5-5")
+        XCTAssertEqual(extracted.touchedFiles, ["Sources/Sheet.swift"])
+
+        let mdURL = try extractor.writeHandoffFile(for: extracted, sessionId: card.sessionId, isTurkish: true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: mdURL.path))
+        let attrs = try FileManager.default.attributesOfItem(atPath: mdURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(perms, 0o600)
+
+        let mdContent = try String(contentsOf: mdURL, encoding: .utf8)
+        XCTAssertTrue(mdContent.contains("Sources/Sheet.swift"))
+        XCTAssertFalse(mdContent.contains("internal note"))
+        XCTAssertFalse(mdContent.contains("ignored meta"))
+
+        let seedPrompt = extractor.buildAntigravitySeedPrompt(for: extracted, handoffFileURL: mdURL, isTurkish: true)
+        XCTAssertTrue(seedPrompt.contains(mdURL.path))
+        XCTAssertTrue(seedPrompt.contains("Build the SwiftUI export sheet cleanly."))
+    }
+
+    func testCrossAgentEngineDiscoversAntigravityProjectsMatchesWorkspaceAndLoadsNativeCodexImports() throws {
+        let fm = FileManager.default
+        let agyProjectsDir = tempRoot.appendingPathComponent("agy-projects", isDirectory: true)
+        let codexHome = tempRoot.appendingPathComponent("codex-home", isDirectory: true)
+        let handoffsDir = tempRoot.appendingPathComponent("handoffs", isDirectory: true)
+        let recordsFile = tempRoot.appendingPathComponent("transfers.json")
+        try fm.createDirectory(at: agyProjectsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: codexHome, withIntermediateDirectories: true)
+
+        // User workspace project
+        try Data("""
+        {"id":"proj-eaypi","name":"eaypi","projectResources":{"resources":[{"gitFolder":{"folderUri":"file:///Users/demo/Desktop/eaypi"}}]},"isWorkspaceOnly":true}
+        """.utf8).write(to: agyProjectsDir.appendingPathComponent("proj-eaypi.json"))
+
+        // Sidecar plugin project -> should be skipped!
+        try Data("""
+        {"id":"proj-sidecar","name":"swarm/swarm_board","sidecar":{"enabled":true}}
+        """.utf8).write(to: agyProjectsDir.appendingPathComponent("proj-sidecar.json"))
+
+        // Default CLI project
+        try Data("""
+        {"id":"default-cli-project","name":"CLI Project","projectResources":{}}
+        """.utf8).write(to: agyProjectsDir.appendingPathComponent("default-cli-project.json"))
+
+        // Existing native Codex import record
+        let transcriptURL = tempRoot.appendingPathComponent("real-sess.jsonl")
+        try Data("{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Hello\"}}\n".utf8).write(to: transcriptURL)
+        try Data("""
+        {"records":[{"source_path":"\(transcriptURL.path)","imported_thread_id":"01a2428b-1488-71b2-9e8f-062142e99596","imported_at":1796412740}]}
+        """.utf8).write(to: codexHome.appendingPathComponent("external_agent_session_imports.json"))
+
+        let engine = CrossAgentTransferEngine(
+            extractor: ClaudeTranscriptExtractor(handoffRootDir: handoffsDir),
+            recordsFileURL: recordsFile,
+            codexHomeURL: codexHome,
+            antigravityProjectsDirURL: agyProjectsDir
+        )
+
+        let projects = engine.loadAntigravityProjects()
+        XCTAssertEqual(projects.map(\.id), ["proj-eaypi", "default-cli-project"])
+
+        let avail = ExternalAgentAvailability(antigravityProjects: projects)
+        XCTAssertEqual(avail.matchingAntigravityProject(for: "/Users/demo/Desktop/eaypi/apps/web")?.id, "proj-eaypi")
+        XCTAssertEqual(avail.matchingAntigravityProject(for: "/Users/demo/Desktop/eaypi-o2")?.id, "proj-eaypi")
+
+        let card = ClaudeSessionCard(
+            sessionId: "local_x1",
+            cliSessionId: "cli-x1",
+            title: "EAYPi Refactor",
+            cwd: "/Users/demo/Desktop/eaypi",
+            model: "claude-opus-5-5",
+            completedTurns: 15,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            lastFocusedAt: Date(),
+            isArchived: false,
+            filePath: tempRoot.appendingPathComponent("local_x1.json"),
+            fileModDate: Date(),
+            transcriptPath: transcriptURL,
+            transcriptSizeBytes: 120,
+            isLiveRunning: false
+        )
+
+        // Native Codex import record should be detected automatically!
+        let recMap = engine.loadTransferRecordsMap(for: [card])
+        XCTAssertEqual(recMap["local_x1"]?[.codex]?.externalThreadId, "01a2428b-1488-71b2-9e8f-062142e99596")
+
+        // Instant offline Antigravity handoff (0 tokens) should succeed & persist record
+        let agyResult = try engine.exportToAntigravity(
+            session: card,
+            project: projects.first,
+            createLiveConversation: false,
+            customTitle: "EAYPi Handoff",
+            isTurkish: true
+        )
+        XCTAssertEqual(agyResult.mode, .markdownHandoff)
+        XCTAssertNotNil(agyResult.handoffFileURL)
+        XCTAssertNotNil(agyResult.clipboardPrompt)
+
+        let recMapAfter = engine.loadTransferRecordsMap(for: [card])
+        XCTAssertEqual(recMapAfter["local_x1"]?[.antigravity]?.sessionTitle, "EAYPi Handoff")
+    }
+
+    func testCrossAgentCodexEndToEndImportAndDeduplicationInIsolatedCodexHome() throws {
+        let fm = FileManager.default
+        let isolatedCodexHome = tempRoot.appendingPathComponent("isolated-codex-home", isDirectory: true)
+        try fm.createDirectory(at: isolatedCodexHome, withIntermediateDirectories: true)
+
+        let engine = CrossAgentTransferEngine(
+            extractor: ClaudeTranscriptExtractor(handoffRootDir: tempRoot.appendingPathComponent("handoffs")),
+            recordsFileURL: tempRoot.appendingPathComponent("records.json"),
+            codexHomeURL: isolatedCodexHome,
+            antigravityProjectsDirURL: tempRoot.appendingPathComponent("agy")
+        )
+        guard engine.resolveExecutable(named: "codex") != nil else {
+            throw XCTSkip("codex CLI not installed in this environment")
+        }
+
+        // Find a small real ~/.claude/projects/*/*.jsonl file (read-only!) so codex app-server accepts its path
+        let claudeProjects = URL(fileURLWithPath: ("~/.claude/projects" as NSString).expandingTildeInPath, isDirectory: true)
+        var sampleTranscript: URL?
+        if let projDirs = try? fm.contentsOfDirectory(at: claudeProjects, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            outer: for pd in projDirs {
+                guard let files = try? fm.contentsOfDirectory(at: pd, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else { continue }
+                for f in files where f.pathExtension == "jsonl" {
+                    let sz = (try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+                    if sz > 2_000 && sz < 500_000 {
+                        sampleTranscript = f
+                        break outer
+                    }
+                }
+            }
+        }
+        guard let transcriptURL = sampleTranscript else {
+            throw XCTSkip("No local ~/.claude/projects transcript available for E2E test")
+        }
+
+        let card = ClaudeSessionCard(
+            sessionId: "local_e2e_codex",
+            cliSessionId: transcriptURL.deletingPathExtension().lastPathComponent,
+            title: "ClaudeSYNC E2E Codex Title",
+            cwd: fm.homeDirectoryForCurrentUser.path,
+            model: "claude-opus-5-5",
+            completedTurns: 8,
+            createdAt: Date(),
+            lastActivityAt: Date(),
+            lastFocusedAt: Date(),
+            isArchived: false,
+            filePath: tempRoot.appendingPathComponent("local_e2e_codex.json"),
+            fileModDate: Date(),
+            transcriptPath: transcriptURL,
+            transcriptSizeBytes: 10_000,
+            isLiveRunning: false
+        )
+
+        // First import -> native Codex thread created with 0 tokens!
+        let first = try engine.exportToCodex(session: card, customTitle: "ClaudeSYNC E2E Codex Title", isTurkish: true)
+        let tid = try XCTUnwrap(first.externalId)
+        XCTAssertFalse(tid.isEmpty)
+        XCTAssertFalse(first.alreadyUpToDate)
+        XCTAssertEqual(first.mode, .nativeCodexImport)
+        XCTAssertTrue(first.resumeCommand?.contains("codex resume \(tid)") == true)
+
+        // Second import of identical transcript -> cleanly detects alreadyUpToDate and returns same threadId!
+        let second = try engine.exportToCodex(session: card, customTitle: "ClaudeSYNC E2E Codex Title", isTurkish: true)
+        XCTAssertTrue(second.alreadyUpToDate)
+        XCTAssertEqual(second.externalId, tid)
+    }
+
     // MARK: - Helper
 
     private func buildSimpleCacheEntry(key: String, body: Data, headers: [String]) -> Data {

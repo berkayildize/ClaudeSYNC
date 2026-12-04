@@ -33,6 +33,9 @@ struct SessionsWorkspaceView: View {
         }
         .padding(.top, isWideLayout ? 14 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .sheet(item: $viewModel.crossAgentSheetSession) { session in
+            CrossAgentTransferSheet(viewModel: viewModel, session: session)
+        }
     }
 
     // MARK: - Symmetric Twin Account Cards
@@ -462,13 +465,32 @@ struct SessionsWorkspaceView: View {
                             SessionRowView(
                                 session: session,
                                 relation: viewModel.relation(for: session),
+                                crossAgentRecords: viewModel.crossAgentRecords(for: session),
                                 isJustTransferred: viewModel.recentlyTransferredIds.contains(session.sessionId),
                                 isCrossProfile: viewModel.isCrossProfileMode,
-                                isBusy: viewModel.isBusy,
+                                isBusy: viewModel.isBusy || viewModel.isExportingCrossAgent,
                                 targetName: viewModel.targetAccount?.displayName,
                                 l10n: l10n,
                                 onTransfer: { switchAfter in
                                     viewModel.transferSession(session, switchToTargetAfter: switchAfter)
+                                },
+                                onOpenCrossAgent: { preferredTarget in
+                                    viewModel.openCrossAgentSheet(for: session, preferredTarget: preferredTarget)
+                                },
+                                onQuickCodexImport: {
+                                    viewModel.exportSessionToCodex(session)
+                                },
+                                onQuickMarkdownHandoff: {
+                                    viewModel.exportSessionMarkdownHandoff(session, target: .antigravity)
+                                },
+                                onOpenExternalRecord: { rec in
+                                    if let cmd = rec.resumeCommand {
+                                        viewModel.openResumeInTerminal(cmd)
+                                    } else if let hPath = rec.handoffFilePath {
+                                        viewModel.revealHandoffFile(URL(fileURLWithPath: hPath))
+                                    } else {
+                                        viewModel.openExternalApp(for: rec.target)
+                                    }
                                 },
                                 onCopyResume: {
                                     viewModel.copyResumeCommand(for: session)
@@ -607,12 +629,17 @@ struct SessionRowView: View {
 
     let session: ClaudeSessionCard
     let relation: SyncRelation
+    let crossAgentRecords: [ExternalAgentTarget: CrossAgentTransferRecord]
     let isJustTransferred: Bool
     let isCrossProfile: Bool
     let isBusy: Bool
     let targetName: String?
     let l10n: L10n
     let onTransfer: (Bool) -> Void
+    let onOpenCrossAgent: (ExternalAgentTarget) -> Void
+    let onQuickCodexImport: () -> Void
+    let onQuickMarkdownHandoff: () -> Void
+    let onOpenExternalRecord: (CrossAgentTransferRecord) -> Void
     let onCopyResume: () -> Void
     let onRevealFinder: () -> Void
 
@@ -661,6 +688,40 @@ struct SessionRowView: View {
                         .foregroundStyle(.primary)
                         .lineLimit(1)
                         .help(session.title)
+
+                    if let codexRec = crossAgentRecords[.codex] {
+                        Button {
+                            onOpenCrossAgent(.codex)
+                        } label: {
+                            Text("Codex ✓")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color(nsColor: .systemTeal).opacity(0.16)))
+                                .foregroundStyle(Color(nsColor: .systemTeal))
+                        }
+                        .buttonStyle(.plain)
+                        .help(
+                            codexRec.externalThreadId.map { "ChatGPT Codex #\($0)" } ?? "ChatGPT Codex"
+                        )
+                    }
+
+                    if let agyRec = crossAgentRecords[.antigravity] {
+                        Button {
+                            onOpenCrossAgent(.antigravity)
+                        } label: {
+                            Text("AGY ✓")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(Capsule().fill(Color(nsColor: .systemOrange).opacity(0.16)))
+                                .foregroundStyle(Color(nsColor: .systemOrange))
+                        }
+                        .buttonStyle(.plain)
+                        .help(
+                            agyRec.externalThreadId.map { "Antigravity #\($0)" } ?? "Antigravity Handoff"
+                        )
+                    }
                 }
 
                 HStack(spacing: 5) {
@@ -754,7 +815,65 @@ struct SessionRowView: View {
                     )
                 )
 
+                Button {
+                    onOpenCrossAgent(.codex)
+                } label: {
+                    Image(systemName: "arrow.up.forward.app")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(isHovered ? .primary : .secondary)
+                        .frame(width: 24, height: 24)
+                        .background(Circle().fill(Color.primary.opacity(isHovered ? 0.11 : 0.06)))
+                }
+                .buttonStyle(TactileScaleButtonStyle())
+                .disabled(isBusy)
+                .help(l10n.t("ChatGPT Codex veya Antigravity'ye Aktar", "Transfer to ChatGPT Codex or Antigravity"))
+
                 Menu {
+                    Button {
+                        onOpenCrossAgent(.codex)
+                    } label: {
+                        Label(l10n.t("ChatGPT Codex'e Aktar...", "Transfer to ChatGPT Codex..."), systemImage: "terminal.fill")
+                    }
+
+                    Button {
+                        onOpenCrossAgent(.antigravity)
+                    } label: {
+                        Label(l10n.t("Antigravity'ye Aktar...", "Transfer to Antigravity..."), systemImage: "sparkles")
+                    }
+
+                    if session.hasLocalTranscript {
+                        Button {
+                            onQuickCodexImport()
+                        } label: {
+                            Label(l10n.t("Hızlı Codex Aktarımı (0 Token)", "Quick Native Codex Import (0 Tokens)"), systemImage: "bolt.fill")
+                        }
+                    }
+
+                    Button {
+                        onQuickMarkdownHandoff()
+                    } label: {
+                        Label(l10n.t("Markdown Handoff (.md + Pano)", "Export Markdown Handoff (.md + Copy)"), systemImage: "doc.text")
+                    }
+
+                    if let codexRec = crossAgentRecords[.codex] {
+                        Divider()
+                        Button(l10n.t("Codex'te Devam Et (Terminal)", "Resume in Codex (Terminal)")) {
+                            onOpenExternalRecord(codexRec)
+                        }
+                    }
+                    if let agyRec = crossAgentRecords[.antigravity] {
+                        if crossAgentRecords[.codex] == nil { Divider() }
+                        Button(
+                            agyRec.resumeCommand != nil
+                                ? l10n.t("Antigravity'de Devam Et (CLI)", "Resume in Antigravity (CLI)")
+                                : l10n.t("Antigravity Handoff Dosyasını Göster", "Reveal Antigravity Handoff File")
+                        ) {
+                            onOpenExternalRecord(agyRec)
+                        }
+                    }
+
+                    Divider()
+
                     Button(l10n.t("Sadece Kartı Hedefe Aktar", "Copy Session Card Only")) {
                         onTransfer(false)
                     }

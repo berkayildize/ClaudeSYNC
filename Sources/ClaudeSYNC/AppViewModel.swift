@@ -140,6 +140,15 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var lastAutoCardSyncAt: Date?
     @Published private(set) var appearanceTick: Int = 0
 
+    // Cross-Agent Export (ChatGPT Codex + Google Antigravity)
+    @Published var externalAgentAvailability: ExternalAgentAvailability = .empty
+    @Published private(set) var crossAgentRecordsBySessionId: [String: [ExternalAgentTarget: CrossAgentTransferRecord]] = [:]
+    @Published var crossAgentSheetSession: ClaudeSessionCard?
+    @Published var crossAgentPreferredTarget: ExternalAgentTarget = .codex
+    @Published var isExportingCrossAgent: Bool = false
+    @Published var lastCrossAgentResult: CrossAgentTransferResult?
+    @Published var lastCrossAgentError: String?
+
     var openMainWindowAction: (() -> Void)?
     var languageChangedAction: (() -> Void)?
 
@@ -149,6 +158,7 @@ final class AppViewModel: ObservableObject {
     private let syncEngine: SessionSyncEngine
     private let rateLimitWatcher: RateLimitWatcher
     private let launchAgent: LaunchAgentManager
+    private let crossAgentEngine: CrossAgentTransferEngine
     private var refreshTimer: DispatchSourceTimer?
     private let watcherQueue = DispatchQueue(label: "com.berkay.ClaudeSYNC.usage-watchers", qos: .utility)
     private var fileWatchers: [String: DispatchSourceFileSystemObject] = [:]
@@ -163,7 +173,8 @@ final class AppViewModel: ObservableObject {
         processMonitor: ProcessMonitor = ProcessMonitor(),
         syncEngine: SessionSyncEngine = SessionSyncEngine(),
         rateLimitWatcher: RateLimitWatcher = RateLimitWatcher(),
-        launchAgent: LaunchAgentManager = LaunchAgentManager()
+        launchAgent: LaunchAgentManager = LaunchAgentManager(),
+        crossAgentEngine: CrossAgentTransferEngine = CrossAgentTransferEngine()
     ) {
         self.preferencesStore = preferencesStore
         self.discovery = discovery
@@ -171,6 +182,7 @@ final class AppViewModel: ObservableObject {
         self.syncEngine = syncEngine
         self.rateLimitWatcher = rateLimitWatcher
         self.launchAgent = launchAgent
+        self.crossAgentEngine = crossAgentEngine
 
         let loaded = preferencesStore.load()
         self.settings = loaded
@@ -501,6 +513,8 @@ final class AppViewModel: ObservableObject {
         let disc = discovery
         let mon = processMonitor
         let engine = syncEngine
+        let xEngine = crossAgentEngine
+        let shouldDetectAgents = userInitiated || (externalAgentAvailability == .empty)
 
         Task.detached(priority: userInitiated ? .userInitiated : .utility) {
             let snap = mon.captureSnapshot()
@@ -532,6 +546,10 @@ final class AppViewModel: ObservableObject {
                 }
             }
 
+            let allCards = discovered.flatMap(\.sessions)
+            let xRecords = xEngine.loadTransferRecordsMap(for: allCards)
+            let xAvail = shouldDetectAgents ? xEngine.detectAvailability() : nil
+
             let finalDiscovered = discovered
             let finalSyncedCount = syncedCount
             await MainActor.run { [weak self] in
@@ -540,6 +558,12 @@ final class AppViewModel: ObservableObject {
                 let accountsChanged = self.accounts != finalDiscovered
                 if snapChanged { self.processSnapshot = snap }
                 if accountsChanged { self.accounts = finalDiscovered }
+                if self.crossAgentRecordsBySessionId != xRecords {
+                    self.crossAgentRecordsBySessionId = xRecords
+                }
+                if let xAvail, self.externalAgentAvailability != xAvail {
+                    self.externalAgentAvailability = xAvail
+                }
                 if finalSyncedCount > 0 {
                     self.autoCardSyncTotalCount += finalSyncedCount
                     self.lastAutoCardSyncAt = Date()
@@ -1338,6 +1362,250 @@ final class AppViewModel: ObservableObject {
         settings.secondaryProfiles.removeAll { $0.id == profile.id }
         preferencesStore.save(settings)
         refresh()
+    }
+
+    // MARK: - Cross-Agent Export (ChatGPT Codex & Google Antigravity)
+
+    func crossAgentRecords(for session: ClaudeSessionCard) -> [ExternalAgentTarget: CrossAgentTransferRecord] {
+        crossAgentRecordsBySessionId[session.sessionId] ?? [:]
+    }
+
+    func openCrossAgentSheet(for session: ClaudeSessionCard, preferredTarget: ExternalAgentTarget = .codex) {
+        crossAgentPreferredTarget = preferredTarget
+        lastCrossAgentResult = nil
+        lastCrossAgentError = nil
+        crossAgentSheetSession = session
+        if externalAgentAvailability == .empty {
+            let xEngine = crossAgentEngine
+            Task.detached(priority: .userInitiated) {
+                let avail = xEngine.detectAvailability()
+                await MainActor.run { [weak self] in
+                    self?.externalAgentAvailability = avail
+                }
+            }
+        }
+    }
+
+    func closeCrossAgentSheet() {
+        crossAgentSheetSession = nil
+        lastCrossAgentResult = nil
+        lastCrossAgentError = nil
+    }
+
+    func exportSessionToCodex(
+        _ session: ClaudeSessionCard,
+        customTitle: String? = nil,
+        alsoWriteMarkdown: Bool = false
+    ) {
+        guard !isExportingCrossAgent else { return }
+        isExportingCrossAgent = true
+        lastCrossAgentError = nil
+        lastCrossAgentResult = nil
+
+        let engine = crossAgentEngine
+        let isTr = isTurkish
+        let allCards = accounts.flatMap(\.sessions)
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try engine.exportToCodex(
+                    session: session,
+                    customTitle: customTitle,
+                    alsoWriteMarkdownHandoff: alsoWriteMarkdown,
+                    isTurkish: isTr
+                )
+                let updatedRecords = engine.loadTransferRecordsMap(for: allCards)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingCrossAgent = false
+                    self.lastCrossAgentResult = result
+                    self.crossAgentRecordsBySessionId = updatedRecords
+                    let shortId = result.externalId.map { String($0.prefix(8)) } ?? ""
+                    self.statusBanner = StatusBanner(
+                        kind: .success,
+                        title: result.alreadyUpToDate
+                            ? self.l10n.t("Codex'te zaten güncel: \(result.sessionTitle)", "Already up to date in Codex: \(result.sessionTitle)")
+                            : self.l10n.t("ChatGPT Codex'e aktarıldı: \(result.sessionTitle)", "Imported to ChatGPT Codex: \(result.sessionTitle)"),
+                        detail: shortId.isEmpty
+                            ? self.l10n.t("Sıfır token ile yerel Codex veritabanına aktarıldı.", "Imported natively into Codex with zero tokens.")
+                            : self.l10n.t("Thread #\(shortId) · ChatGPT Codex uygulamasında veya `codex resume` ile devam edebilirsiniz.", "Thread #\(shortId) · Continue in ChatGPT Codex or via `codex resume`."),
+                        quickAction: nil
+                    )
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingCrossAgent = false
+                    self.lastCrossAgentError = error.localizedDescription
+                    self.statusBanner = StatusBanner(
+                        kind: .error,
+                        title: self.l10n.t("Codex aktarımı başarısız", "Codex transfer failed"),
+                        detail: error.localizedDescription,
+                        quickAction: nil
+                    )
+                }
+            }
+        }
+    }
+
+    func exportSessionToAntigravity(
+        _ session: ClaudeSessionCard,
+        project: AntigravityProjectInfo?,
+        createLiveConversation: Bool,
+        customTitle: String? = nil
+    ) {
+        guard !isExportingCrossAgent else { return }
+        isExportingCrossAgent = true
+        lastCrossAgentError = nil
+        lastCrossAgentResult = nil
+
+        let engine = crossAgentEngine
+        let isTr = isTurkish
+        let allCards = accounts.flatMap(\.sessions)
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try engine.exportToAntigravity(
+                    session: session,
+                    project: project,
+                    createLiveConversation: createLiveConversation,
+                    customTitle: customTitle,
+                    isTurkish: isTr
+                )
+                let updatedRecords = engine.loadTransferRecordsMap(for: allCards)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingCrossAgent = false
+                    self.lastCrossAgentResult = result
+                    self.crossAgentRecordsBySessionId = updatedRecords
+                    if let clip = result.clipboardPrompt, !clip.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(clip, forType: .string)
+                    }
+                    let shortId = result.externalId.map { String($0.prefix(8)) } ?? ""
+                    self.statusBanner = StatusBanner(
+                        kind: .success,
+                        title: createLiveConversation
+                            ? self.l10n.t("Antigravity oturumu oluşturuldu: \(result.sessionTitle)", "Created Antigravity conversation: \(result.sessionTitle)")
+                            : self.l10n.t("Antigravity Handoff panoya kopyalandı", "Antigravity handoff copied to clipboard"),
+                        detail: createLiveConversation
+                            ? self.l10n.t("Sohbet #\(shortId) · Antigravity.app kenar çubuğunda ve `agy --conversation` ile hazır.", "Conversation #\(shortId) · Ready in Antigravity.app sidebar and `agy --conversation`.")
+                            : self.l10n.t("Bağlam dosyası kaydedildi; Antigravity sohbetine doğrudan yapıştırabilirsiniz (⌘V).", "Context file saved; paste straight into any Antigravity chat (⌘V)."),
+                        quickAction: nil
+                    )
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingCrossAgent = false
+                    self.lastCrossAgentError = error.localizedDescription
+                    self.statusBanner = StatusBanner(
+                        kind: .error,
+                        title: self.l10n.t("Antigravity aktarımı başarısız", "Antigravity transfer failed"),
+                        detail: error.localizedDescription,
+                        quickAction: nil
+                    )
+                }
+            }
+        }
+    }
+
+    func exportSessionMarkdownHandoff(
+        _ session: ClaudeSessionCard,
+        target: ExternalAgentTarget,
+        customTitle: String? = nil
+    ) {
+        guard !isExportingCrossAgent else { return }
+        isExportingCrossAgent = true
+        lastCrossAgentError = nil
+        lastCrossAgentResult = nil
+
+        let engine = crossAgentEngine
+        let isTr = isTurkish
+        let allCards = accounts.flatMap(\.sessions)
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try engine.exportMarkdownHandoff(
+                    session: session,
+                    target: target,
+                    customTitle: customTitle,
+                    isTurkish: isTr
+                )
+                let updatedRecords = engine.loadTransferRecordsMap(for: allCards)
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingCrossAgent = false
+                    self.lastCrossAgentResult = result
+                    self.crossAgentRecordsBySessionId = updatedRecords
+                    if let clip = result.clipboardPrompt, !clip.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(clip, forType: .string)
+                    }
+                    self.statusBanner = StatusBanner(
+                        kind: .success,
+                        title: self.l10n.t("Markdown Handoff hazır ve panoya kopyalandı", "Markdown handoff ready & copied"),
+                        detail: result.handoffFileURL?.lastPathComponent,
+                        quickAction: nil
+                    )
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingCrossAgent = false
+                    self.lastCrossAgentError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func openExternalApp(for target: ExternalAgentTarget, preferIDE: Bool = false) {
+        let appPath: String
+        switch target {
+        case .codex:
+            appPath = "/Applications/ChatGPT.app"
+        case .antigravity:
+            if preferIDE && FileManager.default.fileExists(atPath: "/Applications/Antigravity IDE.app") {
+                appPath = "/Applications/Antigravity IDE.app"
+            } else {
+                appPath = "/Applications/Antigravity.app"
+            }
+        }
+        let appURL = URL(fileURLWithPath: appPath)
+        guard FileManager.default.fileExists(atPath: appURL.path) else { return }
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.openApplication(at: appURL, configuration: config, completionHandler: nil)
+    }
+
+    func openResumeInTerminal(_ command: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(command, forType: .string)
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let script = """
+        tell application "Terminal"
+            activate
+            do script "\(escaped)"
+        end tell
+        """
+        var errDict: NSDictionary?
+        if let appleScript = NSAppleScript(source: script) {
+            appleScript.executeAndReturnError(&errDict)
+        }
+    }
+
+    func copyTextToClipboard(_ text: String, bannerTitle: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        statusBanner = StatusBanner(kind: .info, title: bannerTitle, detail: text, quickAction: nil)
+    }
+
+    func revealHandoffFile(_ url: URL) {
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
     }
 
     // MARK: - Utilities

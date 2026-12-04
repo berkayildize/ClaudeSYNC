@@ -99,6 +99,20 @@ enum SnapshotRenderer {
             to: outputDir.appendingPathComponent("menubar-bars.png")
         )
         print("Saved menubar-bars.png")
+
+        // 5. Cross-Agent Transfer Sheet Showcase (Codex + Antigravity)
+        if let firstSession = viewModel.filteredSourceSessions.first {
+            await renderWindow(
+                content: CrossAgentTransferSheet(viewModel: viewModel, session: firstSession),
+                width: 520,
+                height: 460,
+                appearanceName: .darkAqua,
+                isDark: true,
+                showTrafficLights: false,
+                to: outputDir.appendingPathComponent("app-cross-agent-sheet-dark.png")
+            )
+            print("Saved app-cross-agent-sheet-dark.png")
+        }
     }
 
     private static func renderWindow<Content: View>(

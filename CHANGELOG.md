@@ -5,6 +5,23 @@ Each release is packaged as a standalone macOS `.dmg` under [GitHub Releases](ht
 
 ---
 
+## [v0.0.8] — 2026-12-04
+
+### Cross-Agent Session Transfer: ChatGPT Codex & Google Antigravity
+
+#### Added
+- **Native ChatGPT Codex Session Import (`codex app-server`, 0 Tokens):** Transfer any Claude Code session directly into ChatGPT Codex Desktop (`~/.codex/sessions` + `state_5.sqlite`) via the official `codex app-server` JSON-RPC 2.0 protocol (`externalAgentConfig/import` + `thread/name/set`). Preserves full conversation turns and tool call history in ~0.4s with zero OpenAI tokens consumed, automatic SHA-256 deduplication, and 1-click launch into ChatGPT Codex or `codex resume <threadId>`.
+- **Google Antigravity Session Transfer (`agy` Live Conversation + Portable Markdown Handoff):**
+  - Automatically discovers your local Antigravity workspace projects from `~/.gemini/config/projects/*.json` and matches them to the Claude session's working directory (`cwd`).
+  - **Live Conversation Mode (`agy` CLI):** Extracts a clean, boilerplate-free transcript + touched files list (`ClaudeTranscriptExtractor`), saves a `0600` full Markdown archive to `~/Library/Application Support/ClaudeSYNC/handoffs/`, and invokes official `agy --project <id> --output-format json -p ...` (read-only acknowledgement turn) to create a real Antigravity conversation visible immediately in **Antigravity.app** and resumable via `agy --conversation <id>`.
+  - **Instant Offline Handoff Mode (0 Tokens):** Writes the clean `.md` handoff file and copies a ready-to-paste context prompt to the macOS clipboard for Antigravity, Antigravity IDE, or ChatGPT.
+- **Native Cross-Agent Transfer Sheet (`CrossAgentTransferSheet`) & Session Row Badges:** Every session row now includes a crisp `↗` quick-export button, `Codex ✓` / `AGY ✓` status pills for already-transferred sessions, editable target titles, and dedicated `•••` menu actions for both Codex and Antigravity.
+
+#### Testing
+- Expanded suite to `21/21` passing tests, including `ClaudeTranscriptExtractor` boilerplate/file extraction + `0600` Markdown output, Antigravity project discovery & `cwd` matching, native Codex import index detection, and a live end-to-end `codex app-server` import + deduplication roundtrip in an isolated `CODEX_HOME`.
+
+---
+
 ## [v0.0.7] — 2026-11-20
 
 ### Real-Time Live Usage Telemetry Engine (`Cache_Data` + ZSTD + `kqueue` Watchers)
