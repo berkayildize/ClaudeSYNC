@@ -38,18 +38,24 @@ enum Palette {
     static let appleBlue = NSColor(calibratedRed: 0.16, green: 0.52, blue: 0.98, alpha: 1.0)
     static let appleGreen = NSColor(calibratedRed: 0.20, green: 0.80, blue: 0.45, alpha: 1.0)
     static let appleRed = NSColor(calibratedRed: 0.95, green: 0.30, blue: 0.35, alpha: 1.0)
+    static let teal = NSColor(calibratedRed: 0.18, green: 0.72, blue: 0.76, alpha: 1.0)
+    static let amber = NSColor(calibratedRed: 0.95, green: 0.60, blue: 0.22, alpha: 1.0)
 }
 
 // MARK: - Loaded Per-Language Retina Assets
 
 struct LangAssets {
     let winMainDark: CGImage
+    let winAntigravityDark: CGImage
+    let winAntigravityLight: CGImage
     let winLimitsDark: CGImage
     let winProfilesDark: CGImage
     let winSettingsDark: CGImage
     let winMainLight: CGImage
     let winOnboardingWelcome: CGImage
     let winOnboardingPerms: CGImage
+    let sheetCrossAgentDark: CGImage
+    let sheetAntigravityDark: CGImage
     let imgMenuBarBars: CGImage
 
     static func load(from dir: URL) -> LangAssets {
@@ -72,12 +78,16 @@ struct LangAssets {
         }
         return LangAssets(
             winMainDark: cropWindow(loadCG("app-main-dark.png")),
+            winAntigravityDark: cropWindow(loadCG("app-antigravity-dark.png")),
+            winAntigravityLight: cropWindow(loadCG("app-antigravity-light.png")),
             winLimitsDark: cropWindow(loadCG("app-limits-dark.png")),
             winProfilesDark: cropWindow(loadCG("app-profiles-dark.png")),
             winSettingsDark: cropWindow(loadCG("app-settings-dark.png")),
             winMainLight: cropWindow(loadCG("app-main-light.png")),
             winOnboardingWelcome: cropWindow(loadCG("app-onboarding-welcome-dark.png")),
             winOnboardingPerms: cropWindow(loadCG("app-onboarding-permissions-dark.png")),
+            sheetCrossAgentDark: cropWindow(loadCG("app-cross-agent-sheet-dark.png")),
+            sheetAntigravityDark: cropWindow(loadCG("app-antigravity-sheet-dark.png")),
             imgMenuBarBars: loadCG("menubar-bars.png")
         )
     }
@@ -280,38 +290,50 @@ func drawSubtleDotGrid(_ cg: CGContext, size: CGSize, step: CGFloat = 36, alpha:
     cg.restoreGState()
 }
 
-// MARK: - Visual 1: Hero Banner (1600×900)
+// MARK: - Visual 1: Hero Banner (1600×920) — Universal AI Session Bridge
 
 func generateHeroBanner(copy: KitCopy, assets: LangAssets, outURL: URL, docsCopyURL: URL?) throws {
-    let rep = withCanvas(width: 1600, height: 900) { cg, size in
+    let rep = withCanvas(width: 1600, height: 920) { cg, size in
         cg.setFillColor(Palette.canvasBg.cgColor)
         cg.fill(CGRect(origin: .zero, size: size))
         drawSubtleDotGrid(cg, size: size, step: 34, alpha: 0.04)
 
+        // Brand mark + version badge
         let iconSize: CGFloat = 34
-        let brandW: CGFloat = 186
+        let brandW: CGFloat = 248
         let startX = (size.width - brandW) / 2
-        let topY: CGFloat = 820
+        let topY: CGFloat = 842
         drawClaudeSyncIcon(cg, rect: CGRect(x: startX, y: topY, width: iconSize, height: iconSize))
         drawText(
             "ClaudeSYNC",
-            in: CGRect(x: startX + iconSize + 12, y: topY + 2, width: 150, height: 30),
+            in: CGRect(x: startX + iconSize + 12, y: topY + 2, width: 144, height: 30),
             font: .systemFont(ofSize: 22, weight: .bold),
             color: Palette.textPrimary,
             kern: -0.4
         )
+        drawPill(
+            cg,
+            text: "v0.1.0",
+            centerX: startX + iconSize + 178,
+            y: topY + 5,
+            height: 24,
+            fill: Palette.terracotta.withAlphaComponent(0.16),
+            border: Palette.terracotta.withAlphaComponent(0.45),
+            textColor: Palette.terracotta,
+            fontSize: 10.5
+        )
 
         drawText(
-            copy.t("Claude hesapları arasında geç.", "Switch Claude accounts."),
-            in: CGRect(x: 100, y: 736, width: 1400, height: 64),
+            copy.t("Yapay zeka araçları arasında geç.", "Move sessions across AI agents."),
+            in: CGRect(x: 80, y: 758, width: 1440, height: 64),
             font: .systemFont(ofSize: 54, weight: .bold),
             color: Palette.textPrimary,
             alignment: .center,
             kern: -1.4
         )
         drawText(
-            copy.t("Oturumunu asla kaybetme.", "Never lose your session."),
-            in: CGRect(x: 100, y: 672, width: 1400, height: 64),
+            copy.t("Sıfır token. Sıfır bağlam kaybı.", "Zero tokens. Zero lost context."),
+            in: CGRect(x: 80, y: 694, width: 1440, height: 64),
             font: .systemFont(ofSize: 54, weight: .bold),
             color: Palette.terracotta,
             alignment: .center,
@@ -320,25 +342,186 @@ func generateHeroBanner(copy: KitCopy, assets: LangAssets, outURL: URL, docsCopy
 
         drawText(
             copy.t(
-                "Yerel Claude Code oturumlarını eşitleyen, 5s / 7g limitlerini üst barda gösteren ve çıkışsız otomatik geçiş yapan native macOS uygulaması.",
-                "Native macOS app to sync local Claude Code sessions, monitor 5h / 7d limits in the menu bar, and auto-failover without logging out."
+                "Claude Code, Google Antigravity ve ChatGPT Codex arasında yerel sohbet aktarımı + canlı 5s/7g üst bar limit takibi + çıkışsız hesap geçişi.",
+                "Universal local macOS bridge for Claude Code, Google Antigravity & ChatGPT Codex — plus live 5h/7d menu bar limits and zero-logout account switching."
             ),
-            in: CGRect(x: 140, y: 626, width: 1320, height: 32),
-            font: .systemFont(ofSize: 17.5, weight: .regular),
+            in: CGRect(x: 110, y: 648, width: 1380, height: 30),
+            font: .systemFont(ofSize: 17, weight: .regular),
             color: Palette.textSecondary,
             alignment: .center
         )
 
-        drawPill(cg, text: copy.t("AÇIK KAYNAK · MIT", "OPEN SOURCE · MIT"), centerX: 560, y: 580, height: 28, fontSize: 11)
-        drawPill(cg, text: copy.t("%100 YEREL · SIFIR AĞ", "100% LOCAL · ZERO NETWORK"), centerX: 790, y: 580, height: 28, fontSize: 11)
-        drawPill(cg, text: copy.t("NATIVE SWIFTUI · TR & EN", "NATIVE SWIFTUI · EN & TR"), centerX: 1030, y: 580, height: 28, fontSize: 11)
+        drawPill(
+            cg,
+            text: "CLAUDE ↔ ANTIGRAVITY ↔ CODEX",
+            centerX: 525,
+            y: 602,
+            height: 28,
+            fill: Palette.terracotta.withAlphaComponent(0.15),
+            border: Palette.terracotta.withAlphaComponent(0.42),
+            textColor: Palette.terracotta,
+            fontSize: 11
+        )
+        drawPill(cg, text: copy.t("%100 YEREL · SIFIR TOKEN", "100% LOCAL · ZERO TOKENS"), centerX: 825, y: 602, height: 28, fontSize: 11)
+        drawPill(cg, text: copy.t("NATIVE SWIFTUI · TR & EN", "NATIVE SWIFTUI · EN & TR"), centerX: 1085, y: 602, height: 28, fontSize: 11)
 
-        let appW: CGFloat = 1040
+        // Layered dual-window showcase: Main Sessions window (left) + Floating Antigravity Transfer Sheet (right)
+        let appW: CGFloat = 940
         let appH: CGFloat = appW * (CGFloat(assets.winMainDark.height) / CGFloat(assets.winMainDark.width))
-        let appRect = CGRect(x: (size.width - appW) / 2, y: 552 - appH, width: appW, height: appH)
+        let appRect = CGRect(x: 112, y: 568 - appH, width: appW, height: appH)
 
-        fillRoundedRect(cg, rect: appRect.insetBy(dx: -1, dy: -1), radius: 19, fill: NSColor.black.withAlphaComponent(0.55))
+        fillRoundedRect(cg, rect: appRect.insetBy(dx: -2, dy: -2), radius: 20, fill: NSColor.black.withAlphaComponent(0.55))
         drawClippedImage(cg, image: assets.winMainDark, in: appRect, radius: 18, borderColor: Palette.hairlineStrong, borderWidth: 1.5)
+
+        // Floating Antigravity → Claude / Codex Export Sheet cleanly anchored on the right
+        let sheetW: CGFloat = 468
+        let sheetH: CGFloat = sheetW * (CGFloat(assets.sheetAntigravityDark.height) / CGFloat(assets.sheetAntigravityDark.width))
+        let sheetRect = CGRect(x: 1020, y: 46, width: sheetW, height: sheetH)
+
+        cg.saveGState()
+        cg.setShadow(offset: CGSize(width: 0, height: -14), blur: 34, color: NSColor.black.withAlphaComponent(0.72).cgColor)
+        fillRoundedRect(cg, rect: sheetRect, radius: 16, fill: Palette.cardBg)
+        cg.restoreGState()
+        drawClippedImage(cg, image: assets.sheetAntigravityDark, in: sheetRect, radius: 16, borderColor: Palette.amber.withAlphaComponent(0.55), borderWidth: 1.6)
+    }
+
+    try savePNG(rep, to: outURL)
+    if let docsCopyURL { try savePNG(rep, to: docsCopyURL) }
+}
+
+// MARK: - Visual 1B: Flagship Cross-Agent Bridge Showcase (1600×940)
+
+func generateCrossAgentBridgeVisual(copy: KitCopy, assets: LangAssets, outURL: URL, docsCopyURL: URL?) throws {
+    let rep = withCanvas(width: 1600, height: 940) { cg, size in
+        cg.setFillColor(Palette.canvasBg.cgColor)
+        cg.fill(CGRect(origin: .zero, size: size))
+        drawSubtleDotGrid(cg, size: size, step: 36, alpha: 0.04)
+
+        drawPill(
+            cg,
+            text: copy.t("ÇİFT YÖNLÜ YAPAY ZEKA KÖPRÜSÜ · SIFIR KİLİTLENME", "BIDIRECTIONAL AI AGENT BRIDGE · ZERO LOCK-IN"),
+            centerX: size.width / 2,
+            y: 866,
+            height: 28,
+            fill: Palette.amber.withAlphaComponent(0.14),
+            border: Palette.amber.withAlphaComponent(0.40),
+            textColor: Palette.amber,
+            fontSize: 11
+        )
+        drawText(
+            "Claude Code ↔ Antigravity ↔ ChatGPT Codex",
+            in: CGRect(x: 80, y: 792, width: 1440, height: 56),
+            font: .systemFont(ofSize: 44, weight: .bold),
+            color: Palette.textPrimary,
+            alignment: .center,
+            kern: -1.1
+        )
+        drawText(
+            copy.t(
+                "Bir yapay zeka aracında başladığınız projeye tek tıkla diğerinde devam edin — yerel dosya formatları, sıfır token, tam geçmiş.",
+                "Start coding in one AI agent and continue seamlessly in another — native local formats, zero tokens, full conversation history preserved."
+            ),
+            in: CGRect(x: 130, y: 750, width: 1340, height: 30),
+            font: .systemFont(ofSize: 17, weight: .regular),
+            color: Palette.textSecondary,
+            alignment: .center
+        )
+
+        // Left: Full Antigravity Bridge Window fitted cleanly inside [152 ... 716] with zero overlap
+        let padX: CGFloat = 52
+        let contentTop: CGFloat = 716
+        let contentBot: CGFloat = 150
+        let availH = contentTop - contentBot
+        let winAspect = CGFloat(assets.winAntigravityDark.width) / CGFloat(assets.winAntigravityDark.height)
+        let leftH: CGFloat = availH
+        let leftW: CGFloat = leftH * winAspect
+        let placedLeft = CGRect(x: padX, y: contentBot, width: leftW, height: leftH)
+        fillRoundedRect(cg, rect: placedLeft.insetBy(dx: -1, dy: -1), radius: 17, fill: NSColor.black.withAlphaComponent(0.45))
+        drawClippedImage(cg, image: assets.winAntigravityDark, in: placedLeft, radius: 16, borderColor: Palette.hairlineStrong, borderWidth: 1.4)
+
+        // Right column: Two crisp stacked native export sheets
+        let rightX = padX + leftW + 24
+        let rightW = size.width - rightX - padX
+        let sheetGap: CGFloat = 16
+        let eachH = (availH - sheetGap) / 2
+
+        func drawFittedSheet(_ img: CGImage, box: CGRect, border: NSColor, caption: String, accent: NSColor) {
+            fillRoundedRect(cg, rect: box, radius: 14, fill: Palette.cardBg, stroke: border.withAlphaComponent(0.45), lineWidth: 1.2)
+            drawText(
+                caption,
+                in: CGRect(x: box.minX + 16, y: box.maxY - 26, width: box.width - 32, height: 16),
+                font: .systemFont(ofSize: 10, weight: .bold),
+                color: accent,
+                alignment: .center,
+                kern: 0.9
+            )
+            let inner = CGRect(x: box.minX + 10, y: box.minY + 8, width: box.width - 20, height: box.height - 38)
+            let aspect = CGFloat(img.width) / CGFloat(img.height)
+            var dst = inner
+            if inner.width / inner.height > aspect {
+                let w = inner.height * aspect
+                dst = CGRect(x: inner.midX - w / 2, y: inner.minY, width: w, height: inner.height)
+            } else {
+                let h = inner.width / aspect
+                dst = CGRect(x: inner.minX, y: inner.midY - h / 2, width: inner.width, height: h)
+            }
+            drawClippedImage(cg, image: img, in: dst, radius: 10)
+        }
+
+        let topSheetBox = CGRect(x: rightX, y: contentBot + eachH + sheetGap, width: rightW, height: eachH)
+        let botSheetBox = CGRect(x: rightX, y: contentBot, width: rightW, height: eachH)
+        drawFittedSheet(
+            assets.sheetCrossAgentDark,
+            box: topSheetBox,
+            border: Palette.terracotta,
+            caption: copy.t("CLAUDE → CODEX & ANTIGRAVITY (MODEL SEÇİCİ)", "CLAUDE → CODEX & ANTIGRAVITY (LIVE MODEL PICKER)"),
+            accent: Palette.amber
+        )
+        drawFittedSheet(
+            assets.sheetAntigravityDark,
+            box: botSheetBox,
+            border: Palette.teal,
+            caption: copy.t("ANTIGRAVITY → CLAUDE & CODEX (0 TOKEN)", "ANTIGRAVITY → CLAUDE & CODEX (0 TOKENS)"),
+            accent: Palette.teal
+        )
+
+        // Bottom 4-Route Summary Strip
+        let stripRect = CGRect(x: padX, y: 46, width: size.width - padX * 2, height: 78)
+        fillRoundedRect(cg, rect: stripRect, radius: 14, fill: Palette.cardBg, stroke: Palette.hairlineDark, lineWidth: 1.1)
+
+        let routes: [(String, String, NSColor)] = copy.lang.isTurkish ? [
+            ("Claude → Codex", "Resmi codex app-server · 0 token", Palette.teal),
+            ("Claude → Antigravity", "Canlı agy CLI + Model Seçici + .md", Palette.amber),
+            ("Antigravity → Claude", "Yerel .jsonl + Oturum Kartı · 0 token", Palette.terracotta),
+            ("Antigravity → Codex", "Yerel Codex Rollout · 0 token", Palette.appleGreen)
+        ] : [
+            ("Claude → Codex", "Official codex app-server · 0 tokens", Palette.teal),
+            ("Claude → Antigravity", "Live agy CLI + Model Picker + .md", Palette.amber),
+            ("Antigravity → Claude", "Native .jsonl + Desktop Card · 0 tokens", Palette.terracotta),
+            ("Antigravity → Codex", "Native Codex Rollout · 0 tokens", Palette.appleGreen)
+        ]
+        let stepW = stripRect.width / CGFloat(routes.count)
+        for (i, r) in routes.enumerated() {
+            let rx = stripRect.minX + CGFloat(i) * stepW
+            drawText(
+                r.0,
+                in: CGRect(x: rx + 12, y: stripRect.maxY - 34, width: stepW - 24, height: 22),
+                font: .systemFont(ofSize: 14.5, weight: .bold),
+                color: r.2,
+                alignment: .center
+            )
+            drawText(
+                r.1,
+                in: CGRect(x: rx + 10, y: stripRect.minY + 14, width: stepW - 20, height: 20),
+                font: .systemFont(ofSize: 12, weight: .medium),
+                color: Palette.textSecondary,
+                alignment: .center
+            )
+            if i < routes.count - 1 {
+                cg.setFillColor(Palette.hairlineDark.cgColor)
+                cg.fill(CGRect(x: rx + stepW, y: stripRect.minY + 16, width: 1, height: stripRect.height - 32))
+            }
+        }
     }
 
     try savePNG(rep, to: outURL)
@@ -356,7 +539,7 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
         drawClaudeSyncIcon(cg, rect: CGRect(x: 48, y: 954, width: 34, height: 34))
         drawText("ClaudeSYNC", in: CGRect(x: 94, y: 956, width: 220, height: 30), font: .systemFont(ofSize: 21, weight: .bold), color: Palette.textPrimary, kern: -0.4)
         drawText(
-            copy.t("macOS'ta çoklu Claude Code hesabı kullanan geliştiriciler için", "Built for multi-account Claude Code workflows on macOS"),
+            copy.t("Claude Code · Google Antigravity · ChatGPT Codex için evrensel yerel köprü", "Universal local session bridge for Claude Code, Antigravity & ChatGPT Codex"),
             in: CGRect(x: 340, y: 959, width: 1212, height: 26),
             font: .systemFont(ofSize: 16, weight: .medium),
             color: Palette.textSecondary,
@@ -375,21 +558,44 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
         let c3 = CGRect(x: padX, y: botRowY, width: cardW, height: cardH)
         let c4 = CGRect(x: padX + cardW + gutter, y: botRowY, width: cardW, height: cardH)
 
-        func drawCardHeader(_ rect: CGRect, eyebrow: String, title: String, desc: String) {
+        func drawCardHeader(_ rect: CGRect, eyebrow: String, title: String, desc: String, accent: NSColor = Palette.terracotta) {
             fillRoundedRect(cg, rect: rect, radius: 18, fill: Palette.cardBg, stroke: Palette.hairlineDark, lineWidth: 1.2)
-            drawText(eyebrow, in: CGRect(x: rect.minX + 28, y: rect.maxY - 44, width: rect.width - 56, height: 18), font: .systemFont(ofSize: 11, weight: .bold), color: Palette.terracotta, kern: 1.1)
+            drawText(eyebrow, in: CGRect(x: rect.minX + 28, y: rect.maxY - 44, width: rect.width - 56, height: 18), font: .systemFont(ofSize: 11, weight: .bold), color: accent, kern: 1.1)
             drawText(title, in: CGRect(x: rect.minX + 28, y: rect.maxY - 82, width: rect.width - 56, height: 34), font: .systemFont(ofSize: 25, weight: .bold), color: Palette.textPrimary, kern: -0.5)
             drawText(desc, in: CGRect(x: rect.minX + 28, y: rect.maxY - 114, width: rect.width - 56, height: 26), font: .systemFont(ofSize: 14, weight: .regular), color: Palette.textSecondary)
         }
 
-        // Card 1: Menu Bar Limit Bars
+        // Card 1: Bidirectional AI Agent Bridge
         drawCardHeader(
             c1,
-            eyebrow: copy.t("01 · ÜST BAR TELEMETRİSİ", "01 · MENU BAR TELEMETRY"),
-            title: copy.t("Üst barda Retina limit barları", "Retina limit bars in your top bar"),
-            desc: copy.t("İki hesabı (veya 5s/7g) canlı izleyin — simgeyi istediğiniz an kapatın.", "Track both accounts (or 5h/7d windows) live — toggle icon ON/OFF anytime.")
+            eyebrow: copy.t("01 · EVRENSEL YAPAY ZEKA KÖPRÜSÜ", "01 · UNIVERSAL AI AGENT BRIDGE"),
+            title: copy.t("Claude ↔ Antigravity ↔ Codex", "Claude ↔ Antigravity ↔ Codex"),
+            desc: copy.t("Antigravity ve Claude sohbetlerini 0 token ile yerel olarak araçlar arası taşıyın.", "Move active sessions natively across all three AI coding tools with zero tokens."),
+            accent: Palette.amber
         )
-        let mbPreviewRect = CGRect(x: c1.minX + 28, y: c1.minY + 24, width: c1.width - 56, height: 266)
+        let agvSlice = assets.winAntigravityDark.cropping(to: CGRect(
+            x: Int(Double(assets.winAntigravityDark.width) * 0.242),
+            y: Int(Double(assets.winAntigravityDark.height) * 0.135),
+            width: Int(Double(assets.winAntigravityDark.width) * 0.742),
+            height: Int(Double(assets.winAntigravityDark.height) * 0.57)
+        )) ?? assets.winAntigravityDark
+        let agvRect = CGRect(x: c1.minX + 28, y: c1.minY + 24, width: c1.width - 56, height: 266)
+        fillRoundedRect(cg, rect: agvRect, radius: 14, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
+        let aInner = agvRect.insetBy(dx: 12, dy: 12)
+        let aAspect = CGFloat(agvSlice.width) / CGFloat(agvSlice.height)
+        let aH = min(aInner.height, aInner.width / aAspect)
+        let aW = aH * aAspect
+        drawClippedImage(cg, image: agvSlice, in: CGRect(x: aInner.midX - aW / 2, y: aInner.midY - aH / 2, width: aW, height: aH), radius: 10, borderColor: Palette.hairlineDark, borderWidth: 1)
+
+        // Card 2: Live Cache_Data Telemetry & Menu Bar
+        drawCardHeader(
+            c2,
+            eyebrow: copy.t("02 · CANLI CACHE TELEMETRİSİ & ÜST BAR", "02 · LIVE CACHE TELEMETRY & MENU BAR"),
+            title: copy.t("Gerçek zamanlı 5s / 7g limit barları", "Live 5h / 7d limits via Cache_Data"),
+            desc: copy.t("O(1) ZSTD önbellek okuma, kqueue izleyiciler ve kesin sıfırlanma sayaçları.", "O(1) ZSTD cache decoding, kernel kqueue watchers & exact reset clocks."),
+            accent: Palette.terracotta
+        )
+        let mbPreviewRect = CGRect(x: c2.minX + 28, y: c2.minY + 24, width: c2.width - 56, height: 266)
         let barsCrop = assets.imgMenuBarBars.cropping(to: CGRect(x: 24, y: 218, width: assets.imgMenuBarBars.width - 48, height: assets.imgMenuBarBars.height - 244)) ?? assets.imgMenuBarBars
         fillRoundedRect(cg, rect: mbPreviewRect, radius: 14, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
         let innerBars = mbPreviewRect.insetBy(dx: 14, dy: 14)
@@ -404,33 +610,13 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
         }
         drawClippedImage(cg, image: barsCrop, in: drawBarsRect, radius: 10)
 
-        // Card 2: Zero-Logout Dual Profiles
-        drawCardHeader(
-            c2,
-            eyebrow: copy.t("02 · ÇIKIŞSIZ ÇİFT PROFİL", "02 · ZERO-LOGOUT DUAL PROFILES"),
-            title: copy.t("İki hesapta birden girişli kal", "Stay logged into both accounts"),
-            desc: copy.t("İzole --user-data-dir profillerini yerel MCP ayarlarıyla tek tıkla başlatın.", "Launch isolated --user-data-dir profiles with local MCPs & history preserved.")
-        )
-        let profSlice = assets.winProfilesDark.cropping(to: CGRect(
-            x: Int(Double(assets.winProfilesDark.width) * 0.245),
-            y: Int(Double(assets.winProfilesDark.height) * 0.235),
-            width: Int(Double(assets.winProfilesDark.width) * 0.735),
-            height: Int(Double(assets.winProfilesDark.height) * 0.505)
-        )) ?? assets.winProfilesDark
-        let profRect = CGRect(x: c2.minX + 28, y: c2.minY + 24, width: c2.width - 56, height: 266)
-        fillRoundedRect(cg, rect: profRect, radius: 14, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
-        let pInner = profRect.insetBy(dx: 12, dy: 12)
-        let pAspect = CGFloat(profSlice.width) / CGFloat(profSlice.height)
-        let pH = min(pInner.height, pInner.width / pAspect)
-        let pW = pH * pAspect
-        drawClippedImage(cg, image: profSlice, in: CGRect(x: pInner.midX - pW / 2, y: pInner.midY - pH / 2, width: pW, height: pH), radius: 10, borderColor: Palette.hairlineDark, borderWidth: 1)
-
-        // Card 3: Live Limits & Auto-Failover
+        // Card 3: Zero-Logout Single-Window Switching & Failover
         drawCardHeader(
             c3,
-            eyebrow: copy.t("03 · CANLI LİMİTLER & OTO GEÇİŞ", "03 · REAL-TIME LIMITS & AUTO FAILOVER"),
-            title: copy.t("429 veya %95'te otomatik geçiş", "Automatic switch on 429 or 95%"),
-            desc: copy.t("Yerel plan-usage-history ve 429 yenilenme sayaçlarını anlık okur.", "Reads local plan-usage-history & 429 resetsAt countdowns in real time.")
+            eyebrow: copy.t("03 · ÇIKIŞSIZ TEK PENCERE & OTO GEÇİŞ", "03 · ZERO-LOGOUT SWITCHING & FAILOVER"),
+            title: copy.t("429 veya %95'te otomatik geçiş", "Single-window switch on limit hit"),
+            desc: copy.t("İzole --user-data-dir profilleriyle çıkış yapmadan diğer hesaba anında geçin.", "Isolated --user-data-dir profiles keep accounts signed in with zero logout."),
+            accent: Palette.appleGreen
         )
         let limSlice = assets.winLimitsDark.cropping(to: CGRect(
             x: Int(Double(assets.winLimitsDark.width) * 0.248),
@@ -446,12 +632,13 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
         let lW = lH * lAspect
         drawClippedImage(cg, image: limSlice, in: CGRect(x: lInner.midX - lW / 2, y: lInner.midY - lH / 2, width: lW, height: lH), radius: 10, borderColor: Palette.hairlineDark, borderWidth: 1)
 
-        // Card 4: Auto Card Sync & Safety
+        // Card 4: Local-First Safety & Multi-Agent Architecture
         drawCardHeader(
             c4,
-            eyebrow: copy.t("04 · OTO KART EŞİTLEME & GÜVENLİK", "04 · AUTO SHARED CARD SYNC & SAFETY"),
-            title: copy.t("B hesabında çalış. A'da eşit kalsın.", "Work in Account B. Stay synced in A."),
-            desc: copy.t("Ortak oturum kartları arka planda sessizce aynalanır — sıfır bulut.", "Shared session cards mirror silently in the background — zero cloud calls.")
+            eyebrow: copy.t("04 · %100 YEREL & GÜVENLİ TASARIM", "04 · LOCAL-FIRST SAFETY & AUTO SYNC"),
+            title: copy.t("Sıfır bulut. Sıfır şifre erişimi.", "100% local disk. Zero credentials."),
+            desc: copy.t("Ortak kartları sessizce eşitler, yazmadan önce yedekler, 0600 atomik yazar.", "Silently mirrors shared cards, backs up every write, atomic 0600 permissions."),
+            accent: Palette.teal
         )
         let diagRect = CGRect(x: c4.minX + 28, y: c4.minY + 24, width: c4.width - 56, height: 266)
         fillRoundedRect(cg, rect: diagRect, radius: 14, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
@@ -463,17 +650,17 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
         let b2 = CGRect(x: diagRect.midX - boxW / 2, y: midY, width: boxW, height: boxH)
         let b3 = CGRect(x: diagRect.maxX - 24 - boxW, y: midY, width: boxW, height: boxH)
 
-        fillRoundedRect(cg, rect: b1, radius: 12, fill: Palette.cardBg, stroke: Palette.appleGreen.withAlphaComponent(0.45), lineWidth: 1.2)
-        drawText(copy.t("1. Hesap", "Account 1"), in: CGRect(x: b1.minX + 12, y: b1.maxY - 34, width: b1.width - 24, height: 22), font: .systemFont(ofSize: 15, weight: .bold), color: Palette.textPrimary, alignment: .center)
-        drawText(copy.t("local_X.json\n142 tur", "local_X.json\n142 turns"), in: CGRect(x: b1.minX + 10, y: b1.minY + 14, width: b1.width - 20, height: 38), font: .monospacedSystemFont(ofSize: 11.5, weight: .medium), color: Palette.textSecondary, alignment: .center)
+        fillRoundedRect(cg, rect: b1, radius: 12, fill: Palette.cardBg, stroke: Palette.terracotta.withAlphaComponent(0.55), lineWidth: 1.2)
+        drawText("Claude Code", in: CGRect(x: b1.minX + 10, y: b1.maxY - 34, width: b1.width - 20, height: 22), font: .systemFont(ofSize: 14.5, weight: .bold), color: Palette.textPrimary, alignment: .center)
+        drawText("~/.claude/projects/\nlocal_*.json", in: CGRect(x: b1.minX + 8, y: b1.minY + 14, width: b1.width - 16, height: 38), font: .monospacedSystemFont(ofSize: 11, weight: .medium), color: Palette.textSecondary, alignment: .center)
 
-        fillRoundedRect(cg, rect: b2, radius: 12, fill: Palette.cardElevated, stroke: Palette.terracotta.withAlphaComponent(0.60), lineWidth: 1.4)
-        drawText(copy.t("Ortak Transcript", "Shared Transcript"), in: CGRect(x: b2.minX + 8, y: b2.maxY - 34, width: b2.width - 16, height: 22), font: .systemFont(ofSize: 14, weight: .bold), color: Palette.terracotta, alignment: .center)
-        drawText("~/.claude/projects/\n<cliId>.jsonl", in: CGRect(x: b2.minX + 8, y: b2.minY + 14, width: b2.width - 16, height: 38), font: .monospacedSystemFont(ofSize: 11, weight: .medium), color: Palette.textPrimary, alignment: .center)
+        fillRoundedRect(cg, rect: b2, radius: 12, fill: Palette.cardElevated, stroke: Palette.amber.withAlphaComponent(0.65), lineWidth: 1.4)
+        drawText("Antigravity", in: CGRect(x: b2.minX + 8, y: b2.maxY - 34, width: b2.width - 16, height: 22), font: .systemFont(ofSize: 14.5, weight: .bold), color: Palette.amber, alignment: .center)
+        drawText("SQLite + .pbtxt\nbrain/*/transcript", in: CGRect(x: b2.minX + 8, y: b2.minY + 14, width: b2.width - 16, height: 38), font: .monospacedSystemFont(ofSize: 10.8, weight: .medium), color: Palette.textPrimary, alignment: .center)
 
-        fillRoundedRect(cg, rect: b3, radius: 12, fill: Palette.cardBg, stroke: Palette.appleBlue.withAlphaComponent(0.45), lineWidth: 1.2)
-        drawText(copy.t("2. Hesap", "Account 2"), in: CGRect(x: b3.minX + 12, y: b3.maxY - 34, width: b3.width - 24, height: 22), font: .systemFont(ofSize: 15, weight: .bold), color: Palette.textPrimary, alignment: .center)
-        drawText(copy.t("local_X.json\nOto Eşit ✓", "local_X.json\nAuto-Synced ✓"), in: CGRect(x: b3.minX + 10, y: b3.minY + 14, width: b3.width - 20, height: 38), font: .monospacedSystemFont(ofSize: 11.5, weight: .medium), color: Palette.appleGreen, alignment: .center)
+        fillRoundedRect(cg, rect: b3, radius: 12, fill: Palette.cardBg, stroke: Palette.teal.withAlphaComponent(0.55), lineWidth: 1.2)
+        drawText("ChatGPT Codex", in: CGRect(x: b3.minX + 8, y: b3.maxY - 34, width: b3.width - 16, height: 22), font: .systemFont(ofSize: 14.5, weight: .bold), color: Palette.teal, alignment: .center)
+        drawText("codex app-server\n~/.codex/sessions", in: CGRect(x: b3.minX + 8, y: b3.minY + 14, width: b3.width - 16, height: 38), font: .monospacedSystemFont(ofSize: 10.8, weight: .medium), color: Palette.appleGreen, alignment: .center)
 
         cg.saveGState()
         cg.setStrokeColor(Palette.hairlineStrong.cgColor)
@@ -490,11 +677,11 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
         let specs: [(String, String)] = copy.lang.isTurkish ? [
             ("Sıfır Şifre/Token", "Çerez veya Keychain okumaz"),
             ("Otomatik Yedek", "Yazmadan önce zaman damgalı"),
-            ("Atomik 0600", "Bulut bridgeSessionIds temizler")
+            ("Atomik 0600", "26/26 test · sıfır telemetri")
         ] : [
             ("Zero Credentials", "Never reads Cookies or Keychain"),
             ("Auto Backups", "Timestamped restore before write"),
-            ("Atomic 0600", "Strips cloud bridgeSessionIds")
+            ("Atomic 0600", "26/26 tests · zero telemetry")
         ]
         for (i, spec) in specs.enumerated() {
             let sx = diagRect.minX + 24 + CGFloat(i) * (specW + 10)
@@ -509,128 +696,177 @@ func generateFeatureBento(copy: KitCopy, assets: LangAssets, outURL: URL, docsCo
     if let docsCopyURL { try savePNG(rep, to: docsCopyURL) }
 }
 
-// MARK: - Visual 3: Architecture Diagram (1600×900)
+// MARK: - Visual 3: Universal 3-Agent Architecture Diagram (1600×920)
 
 func generateArchitectureVisual(copy: KitCopy, outURL: URL, docsCopyURL: URL?) throws {
-    let rep = withCanvas(width: 1600, height: 900) { cg, size in
+    let rep = withCanvas(width: 1600, height: 920) { cg, size in
         cg.setFillColor(Palette.canvasBg.cgColor)
         cg.fill(CGRect(origin: .zero, size: size))
         drawSubtleDotGrid(cg, size: size, step: 36, alpha: 0.04)
 
-        drawPill(cg, text: copy.t("CLAUDESYNC ARKA PLANDA NASIL ÇALIŞIR?", "HOW CLAUDESYNC WORKS UNDER THE HOOD"), centerX: size.width / 2, y: 822, height: 28, textColor: Palette.terracotta, fontSize: 11)
+        drawPill(cg, text: copy.t("CLAUDESYNC YEREL OLARAK NASIL ÇALIŞIR?", "HOW CLAUDESYNC BRIDGES AI AGENTS LOCALLY"), centerX: size.width / 2, y: 842, height: 28, textColor: Palette.terracotta, fontSize: 11)
         drawText(
-            copy.t("Tamamen yerel mimari. Sıfır cookie/token müdahalesi.", "Local-first architecture. Zero credential hacks."),
-            in: CGRect(x: 80, y: 748, width: 1440, height: 56),
-            font: .systemFont(ofSize: 42, weight: .bold),
+            copy.t("Tek yerel motor. Üç yapay zeka ekosistemi.", "One local engine. Three AI ecosystems."),
+            in: CGRect(x: 80, y: 768, width: 1440, height: 56),
+            font: .systemFont(ofSize: 44, weight: .bold),
             color: Palette.textPrimary,
             alignment: .center,
             kern: -1.0
         )
         drawText(
             copy.t(
-                "Claude Desktop sohbet kayıtlarını diskte zaten ortak tutar. ClaudeSYNC hesap bazlı yan menü kartlarını güvenle köprüler.",
-                "Claude Desktop already shares conversation transcripts on disk. ClaudeSYNC safely bridges the per-account index cards."
+                "Doğrudan dosya sistemi, salt-okunur SQLite ve resmi yerel RPC/CLI köprüleri — sıfır bulut sunucu, sıfır kimlik doğrulama müdahalesi.",
+                "Direct filesystem, read-only SQLite, and official local RPC/CLI bridges — zero cloud relay, zero credential scraping, zero wasted tokens."
             ),
-            in: CGRect(x: 160, y: 706, width: 1280, height: 30),
+            in: CGRect(x: 130, y: 726, width: 1340, height: 30),
             font: .systemFont(ofSize: 17, weight: .regular),
             color: Palette.textSecondary,
             alignment: .center
         )
 
-        let colW: CGFloat = 440
-        let colH: CGFloat = 460
-        let colY: CGFloat = 176
-        let gap: CGFloat = 60
+        let colW: CGFloat = 446
+        let colH: CGFloat = 476
+        let colY: CGFloat = 180
+        let gap: CGFloat = 56
         let startX = (size.width - (colW * 3 + gap * 2)) / 2
 
         let leftCol = CGRect(x: startX, y: colY, width: colW, height: colH)
         let midCol = CGRect(x: startX + colW + gap, y: colY, width: colW, height: colH)
         let rightCol = CGRect(x: startX + (colW + gap) * 2, y: colY, width: colW, height: colH)
 
-        // Left
-        fillRoundedRect(cg, rect: leftCol, radius: 18, fill: Palette.cardBg, stroke: Palette.appleGreen.withAlphaComponent(0.35), lineWidth: 1.2)
-        drawText(copy.t("1. PROFİL · HESAP A", "PROFILE 1 · ACCOUNT A"), in: CGRect(x: leftCol.minX + 26, y: leftCol.maxY - 42, width: colW - 52, height: 18), font: .systemFont(ofSize: 11, weight: .bold), color: Palette.appleGreen, kern: 1.0)
-        drawText(copy.t("Claude Desktop (Ana Profil)", "Claude Desktop (Primary)"), in: CGRect(x: leftCol.minX + 26, y: leftCol.maxY - 76, width: colW - 52, height: 28), font: .systemFont(ofSize: 22, weight: .bold), color: Palette.textPrimary)
+        // Left: Claude Code Multi-Account Ecosystem
+        fillRoundedRect(cg, rect: leftCol, radius: 18, fill: Palette.cardBg, stroke: Palette.terracotta.withAlphaComponent(0.42), lineWidth: 1.3)
+        drawText(copy.t("EKOSİSTEM 1 · ÇOKLU HESAP", "ECOSYSTEM 1 · MULTI-ACCOUNT"), in: CGRect(x: leftCol.minX + 26, y: leftCol.maxY - 42, width: colW - 52, height: 18), font: .systemFont(ofSize: 11, weight: .bold), color: Palette.terracotta, kern: 1.0)
+        drawText("Claude Code Desktop", in: CGRect(x: leftCol.minX + 26, y: leftCol.maxY - 76, width: colW - 52, height: 28), font: .systemFont(ofSize: 22, weight: .bold), color: Palette.textPrimary)
 
         let leftBoxes: [(String, String, String)] = copy.lang.isTurkish ? [
-            ("Oturum İndeks Kartları", "~/Library/Application Support/Claude/\nclaude-code-sessions/<acc1>/<org1>/", "local_*.json"),
-            ("Kullanım Telemetrisi", "plan-usage-history.json", "5s / 7g / xu"),
-            ("Canlı Süreç Algılama", "claude --resume=<cliSessionId>", "Aktif PID")
+            ("İzole Profil Kartları", "claude-code-sessions/<acc>/<org>/\nTek pencerede çıkışsız geçiş", "local_*.json"),
+            ("Ortak Transcript Katmanı", "~/.claude/projects/*/*.jsonl\nHesaplar & CLI ile ortak geçmiş", "claude --resume"),
+            ("Canlı Önbellek Telemetrisi", "Cache_Data O(1) ZSTD + kqueue\n5s/7g limitler ve resets_at saati", "0.0% Idle CPU")
         ] : [
-            ("Session Index Cards", "~/Library/Application Support/Claude/\nclaude-code-sessions/<acc1>/<org1>/", "local_*.json"),
-            ("Usage Telemetry", "plan-usage-history.json", "5h / 7d / xu"),
-            ("Live Process State", "claude --resume=<cliSessionId>", "Active PID")
+            ("Isolated Profile Cards", "claude-code-sessions/<acc>/<org>/\nSingle-window zero-logout switching", "local_*.json"),
+            ("Shared Transcript Layer", "~/.claude/projects/*/*.jsonl\nShared across accounts & CLI", "claude --resume"),
+            ("Live Cache Telemetry", "Cache_Data O(1) ZSTD + kqueue\nExact 5h/7d gauges & resets_at", "0.0% Idle CPU")
         ]
         for (i, item) in leftBoxes.enumerated() {
-            let r = CGRect(x: leftCol.minX + 24, y: leftCol.maxY - 188 - CGFloat(i) * 108, width: colW - 48, height: 92)
+            let r = CGRect(x: leftCol.minX + 24, y: leftCol.maxY - 194 - CGFloat(i) * 114, width: colW - 48, height: 98)
             fillRoundedRect(cg, rect: r, radius: 12, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
-            drawText(item.0, in: CGRect(x: r.minX + 16, y: r.maxY - 32, width: r.width - 110, height: 20), font: .systemFont(ofSize: 14, weight: .semibold), color: Palette.textPrimary)
-            drawText(item.2, in: CGRect(x: r.maxX - 110, y: r.maxY - 31, width: 96, height: 18), font: .monospacedSystemFont(ofSize: 10.5, weight: .semibold), color: Palette.appleGreen, alignment: .right)
-            drawText(item.1, in: CGRect(x: r.minX + 16, y: r.minY + 12, width: r.width - 32, height: 40), font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: Palette.textSecondary)
+            drawText(item.0, in: CGRect(x: r.minX + 16, y: r.maxY - 32, width: r.width - 122, height: 20), font: .systemFont(ofSize: 14, weight: .semibold), color: Palette.textPrimary)
+            drawText(item.2, in: CGRect(x: r.maxX - 122, y: r.maxY - 31, width: 108, height: 18), font: .monospacedSystemFont(ofSize: 10.2, weight: .semibold), color: Palette.appleGreen, alignment: .right)
+            drawText(item.1, in: CGRect(x: r.minX + 16, y: r.minY + 14, width: r.width - 32, height: 42), font: .monospacedSystemFont(ofSize: 11.2, weight: .regular), color: Palette.textSecondary)
         }
 
-        // Center
-        fillRoundedRect(cg, rect: midCol, radius: 18, fill: Palette.cardElevated, stroke: Palette.terracotta.withAlphaComponent(0.55), lineWidth: 1.5)
+        // Center: ClaudeSYNC Universal Engine
+        fillRoundedRect(cg, rect: midCol, radius: 18, fill: Palette.cardElevated, stroke: Palette.terracotta.withAlphaComponent(0.65), lineWidth: 1.6)
         drawClaudeSyncIcon(cg, rect: CGRect(x: midCol.midX - 24, y: midCol.maxY - 72, width: 48, height: 48))
-        drawText(copy.t("ClaudeSYNC Motoru", "ClaudeSYNC Engine"), in: CGRect(x: midCol.minX + 20, y: midCol.maxY - 114, width: colW - 40, height: 30), font: .systemFont(ofSize: 23, weight: .bold), color: Palette.textPrimary, alignment: .center)
-        drawText(copy.t("Saf Swift · Yalnızca Yerel Dosya Sistemi", "Pure Swift · Local Filesystem Only"), in: CGRect(x: midCol.minX + 20, y: midCol.maxY - 138, width: colW - 40, height: 20), font: .systemFont(ofSize: 13, weight: .medium), color: Palette.terracotta, alignment: .center)
+        drawText(copy.t("ClaudeSYNC Köprü Motoru", "ClaudeSYNC Bridge Engine"), in: CGRect(x: midCol.minX + 20, y: midCol.maxY - 114, width: colW - 40, height: 30), font: .systemFont(ofSize: 22.5, weight: .bold), color: Palette.textPrimary, alignment: .center)
+        drawText(copy.t("Saf Swift · SQLite + ZSTD + Resmi RPC/CLI", "Pure Swift · SQLite + ZSTD + Local RPC/CLI"), in: CGRect(x: midCol.minX + 20, y: midCol.maxY - 138, width: colW - 40, height: 20), font: .systemFont(ofSize: 12.5, weight: .medium), color: Palette.terracotta, alignment: .center)
 
         let steps: [(String, String)] = copy.lang.isTurkish ? [
-            ("1. Ortak Transcript Doğrulama", "~/.claude/projects/<cliId>.jsonl diskte doğrulanır"),
-            ("2. Hesaplar Arası Temizlik", "bridgeSessionIds & remoteMcpServersConfig temizler"),
-            ("3. Atomik Yedek & Yazım", "Zaman damgalı yedek + atomik 0600 JSON yazım"),
-            ("4. Oto Kart Aynalama & Failover", "Ortak kartları eşitler + 429'da otomatik geçer")
+            ("1. Hesap Kartı Eşitleme & Failover", "Ortak kartları aynalar · 429/%95'te otomatik geçer"),
+            ("2. Antigravity ↔ Claude Dönüştürücü", "SQLite + .pbtxt + transcript → yerel .jsonl + Kart (0 tok)"),
+            ("3. Resmi Codex & agy Orkestratörü", "codex app-server JSON-RPC & canlı agy --model CLI"),
+            ("4. Güvenli Yazım & Yedekleme", "Zaman damgalı yedek + atomik 0600 + sıfır cookie")
         ] : [
-            ("1. Shared Transcript Verification", "Confirms ~/.claude/projects/<cliId>.jsonl on disk"),
-            ("2. Cross-Account Hygiene", "Strips bridgeSessionIds & remoteMcpServersConfig"),
-            ("3. Atomic Backup & Write", "Timestamped backup + atomic 0600 JSON write"),
-            ("4. Auto Card Mirror & Failover", "Keeps shared cards equal + switches on 429")
+            ("1. Multi-Account Sync & Failover", "Mirrors shared cards · auto-switches on 429 or 95%"),
+            ("2. Antigravity ↔ Claude Converter", "SQLite + .pbtxt + transcript → native .jsonl + Card (0 tok)"),
+            ("3. Official Codex & agy Orchestrator", "codex app-server JSON-RPC & live agy --model CLI"),
+            ("4. Safe Atomic Writes & Hygiene", "Timestamped backups + atomic 0600 + zero cookies")
         ]
         for (i, step) in steps.enumerated() {
-            let r = CGRect(x: midCol.minX + 24, y: midCol.maxY - 224 - CGFloat(i) * 74, width: colW - 48, height: 62)
+            let r = CGRect(x: midCol.minX + 24, y: midCol.maxY - 228 - CGFloat(i) * 78, width: colW - 48, height: 66)
             fillRoundedRect(cg, rect: r, radius: 10, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
-            drawText(step.0, in: CGRect(x: r.minX + 14, y: r.maxY - 27, width: r.width - 28, height: 18), font: .systemFont(ofSize: 13, weight: .semibold), color: Palette.textPrimary)
-            drawText(step.1, in: CGRect(x: r.minX + 14, y: r.minY + 10, width: r.width - 28, height: 18), font: .systemFont(ofSize: 11.2, weight: .regular), color: Palette.textSecondary)
+            drawText(step.0, in: CGRect(x: r.minX + 14, y: r.maxY - 28, width: r.width - 28, height: 18), font: .systemFont(ofSize: 13, weight: .semibold), color: Palette.textPrimary)
+            drawText(step.1, in: CGRect(x: r.minX + 14, y: r.minY + 12, width: r.width - 28, height: 18), font: .systemFont(ofSize: 11, weight: .regular), color: Palette.textSecondary)
         }
 
-        // Right
-        fillRoundedRect(cg, rect: rightCol, radius: 18, fill: Palette.cardBg, stroke: Palette.appleBlue.withAlphaComponent(0.35), lineWidth: 1.2)
-        drawText(copy.t("2. PROFİL · HESAP B", "PROFILE 2 · ACCOUNT B"), in: CGRect(x: rightCol.minX + 26, y: rightCol.maxY - 42, width: colW - 52, height: 18), font: .systemFont(ofSize: 11, weight: .bold), color: Palette.appleBlue, kern: 1.0)
-        drawText(copy.t("Claude Desktop (İzole Profil)", "Claude Desktop (Isolated)"), in: CGRect(x: rightCol.minX + 26, y: rightCol.maxY - 76, width: colW - 52, height: 28), font: .systemFont(ofSize: 22, weight: .bold), color: Palette.textPrimary)
+        // Right Column: Stacked Antigravity (top) + ChatGPT Codex (bottom)
+        let stackGap: CGFloat = 18
+        let halfH = (colH - stackGap) / 2
+        let agvCard = CGRect(x: rightCol.minX, y: rightCol.minY + halfH + stackGap, width: colW, height: halfH)
+        let codexCard = CGRect(x: rightCol.minX, y: rightCol.minY, width: colW, height: halfH)
 
-        let rightBoxes: [(String, String, String)] = copy.lang.isTurkish ? [
-            ("İzole --user-data-dir", "~/Library/Application Support/\nClaude-Account2/", "Çıkışsız"),
-            ("Eşitlenen Yan Menü Kartları", "Tam sohbet bağlamıyla en üstte\nanında kaldığın yerden devam", "Oto Aynalama"),
-            ("Ortak Transcript Katmanı", "~/.claude/projects/*/*.jsonl\nÇift kopya yok, tek gerçek kaynak", "Ortak Disk")
-        ] : [
-            ("Isolated --user-data-dir", "~/Library/Application Support/\nClaude-Account2/", "Zero Logout"),
-            ("Synced Sidebar Cards", "Instant top-of-sidebar continuity\nwith full conversation context", "Auto Mirror"),
-            ("Shared Transcript Layer", "~/.claude/projects/*/*.jsonl\nZero duplication, single source of truth", "Shared Disk")
-        ]
-        for (i, item) in rightBoxes.enumerated() {
-            let r = CGRect(x: rightCol.minX + 24, y: rightCol.maxY - 188 - CGFloat(i) * 108, width: colW - 48, height: 92)
-            fillRoundedRect(cg, rect: r, radius: 12, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
-            drawText(item.0, in: CGRect(x: r.minX + 16, y: r.maxY - 32, width: r.width - 110, height: 20), font: .systemFont(ofSize: 14, weight: .semibold), color: Palette.textPrimary)
-            drawText(item.2, in: CGRect(x: r.maxX - 110, y: r.maxY - 31, width: 96, height: 18), font: .monospacedSystemFont(ofSize: 10.5, weight: .semibold), color: Palette.appleBlue, alignment: .right)
-            drawText(item.1, in: CGRect(x: r.minX + 16, y: r.minY + 12, width: r.width - 32, height: 40), font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: Palette.textSecondary)
+        // Top Right: Google Antigravity
+        fillRoundedRect(cg, rect: agvCard, radius: 18, fill: Palette.cardBg, stroke: Palette.amber.withAlphaComponent(0.45), lineWidth: 1.3)
+        drawText(copy.t("EKOSİSTEM 2 · ÇİFT YÖNLÜ", "ECOSYSTEM 2 · BIDIRECTIONAL"), in: CGRect(x: agvCard.minX + 24, y: agvCard.maxY - 38, width: colW - 48, height: 16), font: .systemFont(ofSize: 10.5, weight: .bold), color: Palette.amber, kern: 1.0)
+        drawText("Google Antigravity", in: CGRect(x: agvCard.minX + 24, y: agvCard.maxY - 68, width: colW - 48, height: 26), font: .systemFont(ofSize: 21, weight: .bold), color: Palette.textPrimary)
+
+        let agvBox = CGRect(x: agvCard.minX + 22, y: agvCard.minY + 20, width: colW - 44, height: 126)
+        fillRoundedRect(cg, rect: agvBox, radius: 12, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
+        drawText(
+            copy.t("Salt-Okunur Keşif & Canlı Aktarım", "Read-Only Discovery & Live Seeding"),
+            in: CGRect(x: agvBox.minX + 14, y: agvBox.maxY - 30, width: agvBox.width - 28, height: 18),
+            font: .systemFont(ofSize: 13.5, weight: .semibold),
+            color: Palette.textPrimary
+        )
+        drawText(
+            copy.t(
+                "• ~/.gemini/antigravity/conversation_summaries.db\n• .pbtxt başlıklar + brain/*/transcript.jsonl\n• agy --project --model ile canlı sohbet + .md",
+                "• ~/.gemini/antigravity/conversation_summaries.db\n• .pbtxt UTF-8 titles + brain/*/transcript.jsonl\n• Live agy --project --model + 0600 .md handoff"
+            ),
+            in: CGRect(x: agvBox.minX + 14, y: agvBox.minY + 12, width: agvBox.width - 28, height: 74),
+            font: .monospacedSystemFont(ofSize: 11, weight: .regular),
+            color: Palette.textSecondary,
+            lineSpacing: 4
+        )
+
+        // Bottom Right: ChatGPT Codex
+        fillRoundedRect(cg, rect: codexCard, radius: 18, fill: Palette.cardBg, stroke: Palette.teal.withAlphaComponent(0.45), lineWidth: 1.3)
+        drawText(copy.t("EKOSİSTEM 3 · SIFIR TOKEN NATIVE", "ECOSYSTEM 3 · ZERO-TOKEN NATIVE"), in: CGRect(x: codexCard.minX + 24, y: codexCard.maxY - 38, width: colW - 48, height: 16), font: .systemFont(ofSize: 10.5, weight: .bold), color: Palette.teal, kern: 1.0)
+        drawText("ChatGPT Codex", in: CGRect(x: codexCard.minX + 24, y: codexCard.maxY - 68, width: colW - 48, height: 26), font: .systemFont(ofSize: 21, weight: .bold), color: Palette.textPrimary)
+
+        let codexBox = CGRect(x: codexCard.minX + 22, y: codexCard.minY + 20, width: colW - 44, height: 126)
+        fillRoundedRect(cg, rect: codexBox, radius: 12, fill: Palette.canvasBg, stroke: Palette.hairlineDark, lineWidth: 1)
+        drawText(
+            copy.t("Resmi codex app-server JSON-RPC", "Official codex app-server JSON-RPC"),
+            in: CGRect(x: codexBox.minX + 14, y: codexBox.maxY - 30, width: codexBox.width - 28, height: 18),
+            font: .systemFont(ofSize: 13.5, weight: .semibold),
+            color: Palette.textPrimary
+        )
+        drawText(
+            copy.t(
+                "• externalAgentConfig/import + thread/name/set\n• Claude & Antigravity → ~/.codex/sessions/\n• SHA-256 tekrar koruması · codex resume <id>",
+                "• externalAgentConfig/import + thread/name/set\n• Claude & Antigravity → ~/.codex/sessions/\n• SHA-256 deduplication · codex resume <id>"
+            ),
+            in: CGRect(x: codexBox.minX + 14, y: codexBox.minY + 12, width: codexBox.width - 28, height: 74),
+            font: .monospacedSystemFont(ofSize: 11, weight: .regular),
+            color: Palette.textSecondary,
+            lineSpacing: 4
+        )
+
+        // Connectors (Left ↔ Center, Center ↔ Antigravity, Center → Codex)
+        func drawDoubleArrow(from x1: CGFloat, to x2: CGFloat, y: CGFloat, color: NSColor) {
+            cg.saveGState()
+            cg.setStrokeColor(color.cgColor)
+            cg.setLineWidth(2.2)
+            cg.setLineCap(.round)
+            cg.move(to: CGPoint(x: x1, y: y))
+            cg.addLine(to: CGPoint(x: x2, y: y))
+            cg.move(to: CGPoint(x: x2 - 8, y: y + 7))
+            cg.addLine(to: CGPoint(x: x2, y: y))
+            cg.addLine(to: CGPoint(x: x2 - 8, y: y - 7))
+            cg.move(to: CGPoint(x: x1 + 8, y: y + 7))
+            cg.addLine(to: CGPoint(x: x1, y: y))
+            cg.addLine(to: CGPoint(x: x1 + 8, y: y - 7))
+            cg.strokePath()
+            cg.restoreGState()
         }
 
-        // Connectors
+        drawDoubleArrow(from: leftCol.maxX + 8, to: midCol.minX - 8, y: colY + colH / 2, color: Palette.terracotta)
+        drawDoubleArrow(from: midCol.maxX + 8, to: rightCol.minX - 8, y: agvCard.midY, color: Palette.amber)
+        // Right-pointing arrow into Codex
         cg.saveGState()
-        cg.setStrokeColor(Palette.terracotta.cgColor)
+        cg.setStrokeColor(Palette.teal.cgColor)
         cg.setLineWidth(2.2)
         cg.setLineCap(.round)
-        let arrowY = colY + colH / 2
-        for (x1, x2) in [(leftCol.maxX + 8, midCol.minX - 8), (midCol.maxX + 8, rightCol.minX - 8)] {
-            cg.move(to: CGPoint(x: x1, y: arrowY))
-            cg.addLine(to: CGPoint(x: x2, y: arrowY))
-            cg.move(to: CGPoint(x: x2 - 8, y: arrowY + 7))
-            cg.addLine(to: CGPoint(x: x2, y: arrowY))
-            cg.addLine(to: CGPoint(x: x2 - 8, y: arrowY - 7))
-            cg.move(to: CGPoint(x: x1 + 8, y: arrowY + 7))
-            cg.addLine(to: CGPoint(x: x1, y: arrowY))
-            cg.addLine(to: CGPoint(x: x1 + 8, y: arrowY - 7))
-        }
+        let cx1 = midCol.maxX + 8
+        let cx2 = rightCol.minX - 8
+        let cy = codexCard.midY
+        cg.move(to: CGPoint(x: cx1, y: cy))
+        cg.addLine(to: CGPoint(x: cx2, y: cy))
+        cg.move(to: CGPoint(x: cx2 - 8, y: cy + 7))
+        cg.addLine(to: CGPoint(x: cx2, y: cy))
+        cg.addLine(to: CGPoint(x: cx2 - 8, y: cy - 7))
         cg.strokePath()
         cg.restoreGState()
 
@@ -638,13 +874,13 @@ func generateArchitectureVisual(copy: KitCopy, outURL: URL, docsCopyURL: URL?) t
         fillRoundedRect(cg, rect: footerRect, radius: 14, fill: Palette.cardBg, stroke: Palette.hairlineDark, lineWidth: 1)
         let footerItems = copy.lang.isTurkish ? [
             "Native SwiftUI + AppKit",
-            "Sıfır Electron (1.3 MB DMG)",
-            "Sıfır Ağ / Sıfır Telemetri",
+            "Sıfır Electron (2.1 MB DMG)",
+            "26/26 Test · Sıfır Telemetri",
             "github.com/berkayildize/ClaudeSYNC"
         ] : [
             "Native SwiftUI + AppKit",
-            "Zero Electron Bloat (1.3 MB DMG)",
-            "Zero Network / Zero Telemetry",
+            "Zero Electron Bloat (2.1 MB DMG)",
+            "26/26 Tests · Zero Telemetry",
             "github.com/berkayildize/ClaudeSYNC"
         ]
         let fStep = footerRect.width / CGFloat(footerItems.count)
@@ -680,10 +916,10 @@ func generateDarkLightShowcase(copy: KitCopy, assets: LangAssets, outURL: URL, d
         cg.setFillColor(NSColor.gray.withAlphaComponent(0.25).cgColor)
         cg.fill(CGRect(x: size.width / 2 - 0.5, y: 0, width: 1, height: size.height))
 
-        drawText(copy.t("KOYU TEMA", "DARK MODE"), in: CGRect(x: 56, y: 824, width: 320, height: 22), font: .systemFont(ofSize: 12, weight: .bold), color: Palette.terracotta, kern: 1.4)
+        drawText(copy.t("KOYU TEMA · CLAUDE OTURUMLARI", "DARK MODE · SESSIONS WORKSPACE"), in: CGRect(x: 56, y: 824, width: 420, height: 22), font: .systemFont(ofSize: 12, weight: .bold), color: Palette.terracotta, kern: 1.4)
         drawText(copy.t("Native macOS Cam Tasarım.", "Native macOS Glass."), in: CGRect(x: 56, y: 774, width: 680, height: 46), font: .systemFont(ofSize: 38, weight: .bold), color: Palette.textPrimary, kern: -0.9)
 
-        drawText(copy.t("AÇIK TEMA", "LIGHT MODE"), in: CGRect(x: size.width / 2 + 56, y: 824, width: 320, height: 22), font: .systemFont(ofSize: 12, weight: .bold), color: Palette.terracotta, kern: 1.4)
+        drawText(copy.t("AÇIK TEMA · ANTIGRAVITY KÖPRÜSÜ", "LIGHT MODE · ANTIGRAVITY BRIDGE"), in: CGRect(x: size.width / 2 + 56, y: 824, width: 460, height: 22), font: .systemFont(ofSize: 12, weight: .bold), color: Palette.terracotta, kern: 1.4)
         drawText(copy.t("120Hz Akıcılık. Sıfır Gradyan.", "120Hz ProMotion. Zero Gradients."), in: CGRect(x: size.width / 2 + 56, y: 774, width: 700, height: 46), font: .systemFont(ofSize: 38, weight: .bold), color: NSColor(calibratedWhite: 0.11, alpha: 1.0), kern: -0.9)
 
         let cardW: CGFloat = 716
@@ -694,11 +930,11 @@ func generateDarkLightShowcase(copy: KitCopy, assets: LangAssets, outURL: URL, d
         let rightRect = CGRect(x: size.width / 2 + (size.width / 2 - cardW) / 2, y: yPos, width: cardW, height: cardH)
 
         drawClippedImage(cg, image: assets.winMainDark, in: leftRect, radius: 15, borderColor: Palette.hairlineStrong, borderWidth: 1.5)
-        drawClippedImage(cg, image: assets.winMainLight, in: rightRect, radius: 15, borderColor: NSColor.black.withAlphaComponent(0.14), borderWidth: 1.5)
+        drawClippedImage(cg, image: assets.winAntigravityLight, in: rightRect, radius: 15, borderColor: NSColor.black.withAlphaComponent(0.14), borderWidth: 1.5)
 
         drawPill(
             cg,
-            text: "ClaudeSYNC · github.com/berkayildize/ClaudeSYNC",
+            text: "ClaudeSYNC v0.1.0 · github.com/berkayildize/ClaudeSYNC",
             centerX: size.width / 2,
             y: 36,
             height: 36,
@@ -1198,12 +1434,18 @@ for lang in langsToBuild {
     let assets = LangAssets.load(from: rawDir)
 
     let isEN = (lang == .en)
-    print("==> [\(lang.upper)] Generating 5 Launch Visuals...")
+    print("==> [\(lang.upper)] Generating 6 Launch Visuals...")
     try generateHeroBanner(
         copy: copy,
         assets: assets,
         outURL: visualsDir.appendingPathComponent("01-hero-banner-\(lang.suffix).png"),
         docsCopyURL: isEN ? docsAssetsURL.appendingPathComponent("hero-banner.png") : nil
+    )
+    try generateCrossAgentBridgeVisual(
+        copy: copy,
+        assets: assets,
+        outURL: visualsDir.appendingPathComponent("01b-cross-agent-bridge-\(lang.suffix).png"),
+        docsCopyURL: isEN ? docsAssetsURL.appendingPathComponent("cross-agent-bridge.png") : nil
     )
     try generateFeatureBento(
         copy: copy,

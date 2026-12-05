@@ -45,7 +45,7 @@ struct AntigravityWorkspaceView: View {
                 isReady: !viewModel.accounts.isEmpty,
                 detail: l10n.t(
                     "Yerel .jsonl + Oturum Kartı · 0 token · claude --resume",
-                    "Native .jsonl + Session Card · 0 tokens · claude --resume"
+                    "Native .jsonl + Card · 0 tokens · claude --resume"
                 )
             )
 

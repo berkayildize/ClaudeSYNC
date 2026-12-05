@@ -2035,9 +2035,12 @@ final class AppViewModel: ObservableObject {
                 fiveHourPercent: 12,
                 sevenDayPercent: 18,
                 extraUsagePercent: nil,
-                updatedAt: now.addingTimeInterval(-120),
+                fiveHourResetsAt: now.addingTimeInterval(3600 * 3 + 60 * 25),
+                sevenDayResetsAt: now.addingTimeInterval(3600 * 88),
+                updatedAt: now.addingTimeInterval(-35),
                 history: history1,
-                lastRateLimitHit: nil
+                lastRateLimitHit: nil,
+                source: .liveCache
             ),
             isActiveAccount: true,
             runningPid: 41205
@@ -2195,6 +2198,53 @@ final class AppViewModel: ObservableObject {
                     sourceTurns: 30,
                     mode: .nativeCodexImport,
                     resumeCommand: "cd '/Users/demo/dev/claudesync' && codex resume 01a2b3c4-0000-7000-8000-000000000077"
+                )
+            ]
+        ]
+        crossAgentRecordsBySessionId = [
+            "local_demo1": [
+                .codex: CrossAgentTransferRecord(
+                    target: .codex,
+                    claudeSessionId: "local_demo1",
+                    claudeCliSessionId: "cli-demo-1",
+                    sessionTitle: acc1Sessions[0].title,
+                    cwd: acc1Sessions[0].cwd,
+                    externalThreadId: "019e7a12-0000-7000-8000-000000000011",
+                    handoffFilePath: nil,
+                    transferredAt: now.addingTimeInterval(-420),
+                    sourceTurns: 142,
+                    mode: .nativeCodexImport,
+                    resumeCommand: "cd '/Users/demo/dev/voice-engine' && codex resume 019e7a12-0000-7000-8000-000000000011"
+                ),
+                .antigravity: CrossAgentTransferRecord(
+                    target: .antigravity,
+                    claudeSessionId: "local_demo1",
+                    claudeCliSessionId: "cli-demo-1",
+                    sessionTitle: acc1Sessions[0].title,
+                    cwd: acc1Sessions[0].cwd,
+                    externalThreadId: "9a8b7c6d-0000-4000-8000-000000000022",
+                    handoffFilePath: nil,
+                    projectId: "proj-voice",
+                    projectName: "voice-engine",
+                    transferredAt: now.addingTimeInterval(-380),
+                    sourceTurns: 142,
+                    mode: .antigravityLiveConversation,
+                    resumeCommand: "cd '/Users/demo/dev/voice-engine' && agy --conversation 9a8b7c6d-0000-4000-8000-000000000022"
+                )
+            ],
+            "local_demo2": [
+                .antigravity: CrossAgentTransferRecord(
+                    target: .antigravity,
+                    claudeSessionId: "local_demo2",
+                    claudeCliSessionId: "cli-demo-2",
+                    sessionTitle: acc1Sessions[1].title,
+                    cwd: acc1Sessions[1].cwd,
+                    externalThreadId: "8f7e6d5c-0000-4000-8000-000000000033",
+                    handoffFilePath: nil,
+                    transferredAt: now.addingTimeInterval(-900),
+                    sourceTurns: 64,
+                    mode: .antigravityLiveConversation,
+                    resumeCommand: "cd '/Users/demo/dev/claudesync' && agy --conversation 8f7e6d5c-0000-4000-8000-000000000033"
                 )
             ]
         ]
