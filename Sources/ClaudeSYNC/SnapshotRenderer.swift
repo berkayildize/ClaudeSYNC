@@ -100,12 +100,13 @@ enum SnapshotRenderer {
         )
         print("Saved menubar-bars.png")
 
-        // 5. Cross-Agent Transfer Sheet Showcase (Codex + Antigravity)
+        // 5. Cross-Agent Transfer Sheet Showcase (Antigravity view with Project + Model Picker)
         if let firstSession = viewModel.filteredSourceSessions.first {
+            viewModel.crossAgentPreferredTarget = .antigravity
             await renderWindow(
                 content: CrossAgentTransferSheet(viewModel: viewModel, session: firstSession),
                 width: 520,
-                height: 460,
+                height: 495,
                 appearanceName: .darkAqua,
                 isDark: true,
                 showTrafficLights: false,

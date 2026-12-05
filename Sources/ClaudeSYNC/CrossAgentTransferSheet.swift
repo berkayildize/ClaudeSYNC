@@ -11,6 +11,7 @@ struct CrossAgentTransferSheet: View {
     @State private var codexAlsoSaveMarkdown: Bool = false
     @State private var agyLiveMode: Bool = true
     @State private var selectedProjectId: String = ""
+    @State private var selectedModelId: String = ""
 
     private var l10n: L10n { viewModel.l10n }
     private var avail: ExternalAgentAvailability { viewModel.externalAgentAvailability }
@@ -54,10 +55,18 @@ struct CrossAgentTransferSheet: View {
             } else {
                 selectedProjectId = ""
             }
+            if let defModel = avail.preferredAntigravityModel {
+                selectedModelId = defModel.id
+            } else {
+                selectedModelId = ""
+            }
         }
         .onChange(of: avail) { _, newAvail in
             if selectedProjectId.isEmpty, let matched = newAvail.matchingAntigravityProject(for: session.cwd) {
                 selectedProjectId = matched.id
+            }
+            if selectedModelId.isEmpty, let defModel = newAvail.preferredAntigravityModel {
+                selectedModelId = defModel.id
             }
             if !newAvail.canSeedAntigravityLive {
                 agyLiveMode = false
@@ -270,6 +279,7 @@ struct CrossAgentTransferSheet: View {
                     )
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -311,20 +321,40 @@ struct CrossAgentTransferSheet: View {
             }
 
             if agyLiveMode && avail.canSeedAntigravityLive {
-                if !avail.antigravityProjects.isEmpty {
-                    HStack(spacing: 8) {
-                        Text(l10n.t("Antigravity Projesi:", "Antigravity Project:"))
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                VStack(spacing: 7) {
+                    if !avail.antigravityProjects.isEmpty {
+                        HStack(spacing: 8) {
+                            Text(l10n.t("Antigravity Projesi:", "Antigravity Project:"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 112, alignment: .leading)
 
-                        Picker("", selection: $selectedProjectId) {
-                            Text(l10n.t("Otomatik (Çalışma Klasörü)", "Automatic (Working Folder)")).tag("")
-                            ForEach(avail.antigravityProjects) { proj in
-                                Text(proj.isDefaultCLI ? "\(proj.name) (CLI)" : proj.name).tag(proj.id)
+                            Picker("", selection: $selectedProjectId) {
+                                Text(l10n.t("Otomatik (Çalışma Klasörü)", "Automatic (Working Folder)")).tag("")
+                                ForEach(avail.antigravityProjects) { proj in
+                                    Text(proj.isDefaultCLI ? "\(proj.name) (CLI)" : proj.name).tag(proj.id)
+                                }
                             }
+                            .labelsHidden()
+                            .controlSize(.small)
                         }
-                        .labelsHidden()
-                        .controlSize(.small)
+                    }
+
+                    if !avail.antigravityModels.isEmpty {
+                        HStack(spacing: 8) {
+                            Text(l10n.t("Antigravity Modeli:", "Antigravity Model:"))
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .frame(width: 112, alignment: .leading)
+
+                            Picker("", selection: $selectedModelId) {
+                                ForEach(avail.antigravityModels) { model in
+                                    Text(model.displayName).tag(model.id)
+                                }
+                            }
+                            .labelsHidden()
+                            .controlSize(.small)
+                        }
                     }
                 }
 
@@ -336,6 +366,7 @@ struct CrossAgentTransferSheet: View {
                 )
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(
                     l10n.t(
@@ -345,6 +376,7 @@ struct CrossAgentTransferSheet: View {
                 )
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             if let prev = existingRecords[.antigravity] {
@@ -636,11 +668,13 @@ struct CrossAgentTransferSheet: View {
             }
         } else {
             let chosenProject = avail.antigravityProjects.first { $0.id == selectedProjectId }
+            let chosenModel = selectedModelId.trimmingCharacters(in: .whitespacesAndNewlines)
             viewModel.exportSessionToAntigravity(
                 session,
                 project: chosenProject,
                 createLiveConversation: agyLiveMode && avail.canSeedAntigravityLive,
-                customTitle: titleArg.isEmpty ? nil : titleArg
+                customTitle: titleArg.isEmpty ? nil : titleArg,
+                modelId: chosenModel.isEmpty ? nil : chosenModel
             )
         }
     }

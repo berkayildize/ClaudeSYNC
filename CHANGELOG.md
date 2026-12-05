@@ -5,6 +5,22 @@ Each release is packaged as a standalone macOS `.dmg` under [GitHub Releases](ht
 
 ---
 
+## [v0.0.9] — 2026-12-04
+
+### Antigravity Live Model Picker & Explicit `--model` Resolution
+
+#### Fixed
+- **Fixed `plan model not specified; you must specify a valid model` during live Antigravity transfers:** When `~/.gemini/antigravity-cli/settings.json` still pointed to a retired model name, running `agy -p` without `--model` failed. ClaudeSYNC now dynamically queries `agy models` (cached for 5 min), selects a valid live default model (e.g. `gemini-4-carbon-medium`), and always passes an explicit `--model <id>` to `agy`.
+- **Fixed truncated description text in the Cross-Agent Transfer Sheet:** Helper copy under Codex and Antigravity options now wraps across full lines cleanly without ellipsis clipping.
+
+#### Added
+- **Antigravity Model Selector (`CrossAgentTransferSheet`):** Pick any available model directly from your live `agy models` catalog (e.g., `Gemini 4 Carbon`, `Gemini 4 Neon`, `Claude Opus 5.5`) when creating a live Antigravity conversation.
+
+#### Testing
+- Expanded suite to `22/22` passing tests with `agy models` catalog parsing & default model selection coverage.
+
+---
+
 ## [v0.0.8] — 2026-12-04
 
 ### Cross-Agent Session Transfer: ChatGPT Codex & Google Antigravity

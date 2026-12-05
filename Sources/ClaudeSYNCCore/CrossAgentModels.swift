@@ -41,6 +41,16 @@ public struct AntigravityProjectInfo: Codable, Equatable, Hashable, Identifiable
     }
 }
 
+public struct AntigravityModelInfo: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let displayName: String
+
+    public init(id: String, displayName: String) {
+        self.id = id
+        self.displayName = displayName
+    }
+}
+
 public struct ExternalAgentAvailability: Equatable, Sendable {
     public let codexCLIPath: String?
     public let codexAppInstalled: Bool
@@ -48,6 +58,7 @@ public struct ExternalAgentAvailability: Equatable, Sendable {
     public let antigravityAppInstalled: Bool
     public let antigravityIDEInstalled: Bool
     public let antigravityProjects: [AntigravityProjectInfo]
+    public let antigravityModels: [AntigravityModelInfo]
 
     public init(
         codexCLIPath: String? = nil,
@@ -55,7 +66,8 @@ public struct ExternalAgentAvailability: Equatable, Sendable {
         agyCLIPath: String? = nil,
         antigravityAppInstalled: Bool = false,
         antigravityIDEInstalled: Bool = false,
-        antigravityProjects: [AntigravityProjectInfo] = []
+        antigravityProjects: [AntigravityProjectInfo] = [],
+        antigravityModels: [AntigravityModelInfo] = []
     ) {
         self.codexCLIPath = codexCLIPath
         self.codexAppInstalled = codexAppInstalled
@@ -63,10 +75,24 @@ public struct ExternalAgentAvailability: Equatable, Sendable {
         self.antigravityAppInstalled = antigravityAppInstalled
         self.antigravityIDEInstalled = antigravityIDEInstalled
         self.antigravityProjects = antigravityProjects
+        self.antigravityModels = antigravityModels
     }
 
     public var canNativeImportCodex: Bool { codexCLIPath != nil }
     public var canSeedAntigravityLive: Bool { agyCLIPath != nil }
+
+    /// Picks a fast, reliable default model ID from the user's live `agy models` list.
+    public var preferredAntigravityModel: AntigravityModelInfo? {
+        let nonOrchestrator = antigravityModels.filter { !$0.id.localizedCaseInsensitiveContains("orchestrator") }
+        let pool = nonOrchestrator.isEmpty ? antigravityModels : nonOrchestrator
+        let preferredPatterns = ["carbon-medium", "carbon-low", "hydrogen-low", "neon-low", "medium", "low"]
+        for pat in preferredPatterns {
+            if let match = pool.first(where: { $0.id.lowercased().contains(pat) }) {
+                return match
+            }
+        }
+        return pool.first
+    }
 
     public static let empty = ExternalAgentAvailability()
 

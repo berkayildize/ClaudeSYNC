@@ -1375,7 +1375,7 @@ final class AppViewModel: ObservableObject {
         lastCrossAgentResult = nil
         lastCrossAgentError = nil
         crossAgentSheetSession = session
-        if externalAgentAvailability == .empty {
+        if externalAgentAvailability == .empty || (externalAgentAvailability.canSeedAntigravityLive && externalAgentAvailability.antigravityModels.isEmpty) {
             let xEngine = crossAgentEngine
             Task.detached(priority: .userInitiated) {
                 let avail = xEngine.detectAvailability()
@@ -1452,7 +1452,8 @@ final class AppViewModel: ObservableObject {
         _ session: ClaudeSessionCard,
         project: AntigravityProjectInfo?,
         createLiveConversation: Bool,
-        customTitle: String? = nil
+        customTitle: String? = nil,
+        modelId: String? = nil
     ) {
         guard !isExportingCrossAgent else { return }
         isExportingCrossAgent = true
@@ -1470,6 +1471,7 @@ final class AppViewModel: ObservableObject {
                     project: project,
                     createLiveConversation: createLiveConversation,
                     customTitle: customTitle,
+                    modelId: modelId,
                     isTurkish: isTr
                 )
                 let updatedRecords = engine.loadTransferRecordsMap(for: allCards)

@@ -10,6 +10,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
     public let antigravityProjectsDirURL: URL
 
     private let recordsLock = NSLock()
+    private var cachedModels: (fetchedAt: Date, models: [AntigravityModelInfo])?
 
     public init(
         extractor: ClaudeTranscriptExtractor = ClaudeTranscriptExtractor(),
@@ -42,6 +43,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
         let agyApp = fm.fileExists(atPath: "/Applications/Antigravity.app")
         let agyIDE = fm.fileExists(atPath: "/Applications/Antigravity IDE.app")
         let projects = loadAntigravityProjects()
+        let models = agyPath.map { fetchAntigravityModels(agyPath: $0) } ?? []
 
         return ExternalAgentAvailability(
             codexCLIPath: codexPath,
@@ -49,8 +51,67 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
             agyCLIPath: agyPath,
             antigravityAppInstalled: agyApp,
             antigravityIDEInstalled: agyIDE,
-            antigravityProjects: projects
+            antigravityProjects: projects,
+            antigravityModels: models
         )
+    }
+
+    public func fetchAntigravityModels(agyPath: String, forceRefresh: Bool = false) -> [AntigravityModelInfo] {
+        recordsLock.lock()
+        if !forceRefresh, let cached = cachedModels, Date().timeIntervalSince(cached.fetchedAt) < 300, !cached.models.isEmpty {
+            recordsLock.unlock()
+            return cached.models
+        }
+        recordsLock.unlock()
+
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: agyPath)
+        proc.arguments = ["models"]
+        proc.environment = augmentedEnvironment(codexHomeOverride: nil)
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        proc.standardOutput = stdoutPipe
+        proc.standardError = stderrPipe
+
+        guard (try? proc.run()) != nil else { return [] }
+        let deadline = Date().addingTimeInterval(8.0)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            return []
+        }
+
+        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let text = String(data: data, encoding: .utf8) ?? ""
+        let parsed = Self.parseAntigravityModelsOutput(text)
+        if !parsed.isEmpty {
+            recordsLock.lock()
+            cachedModels = (Date(), parsed)
+            recordsLock.unlock()
+        }
+        return parsed
+    }
+
+    public static func parseAntigravityModelsOutput(_ output: String) -> [AntigravityModelInfo] {
+        var models: [AntigravityModelInfo] = []
+        var seen: Set<String> = []
+        for rawLine in output.split(separator: "\n") {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !trimmed.lowercased().hasPrefix("fetching ") else { continue }
+            // Format: "<model-id>\t<Display Name>" or "<model-id>   <Display Name>"
+            let parts = trimmed.split(maxSplits: 1, omittingEmptySubsequences: true) { $0 == "\t" || $0 == " " }
+            guard let idSub = parts.first else { continue }
+            let id = String(idSub)
+            guard id.contains("-"), !id.contains(":"), !seen.contains(id) else { continue }
+            seen.insert(id)
+            let displayName = parts.count > 1
+                ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+                : id
+            models.append(AntigravityModelInfo(id: id, displayName: displayName.isEmpty ? id : displayName))
+        }
+        return models
     }
 
     public func resolveExecutable(named name: String) -> String? {
@@ -374,6 +435,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
         project: AntigravityProjectInfo?,
         createLiveConversation: Bool,
         customTitle: String? = nil,
+        modelId: String? = nil,
         isTurkish: Bool = true
     ) throws -> CrossAgentTransferResult {
         let effectiveTitle = (customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
@@ -439,9 +501,22 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
             throw CrossAgentError.cliNotInstalled(.antigravity)
         }
 
+        // Always pass an explicit valid `--model` ID so stale values in ~/.gemini/antigravity-cli/settings.json
+        // never cause `plan model not specified; you must specify a valid model`.
+        let explicitModel: String? = {
+            if let m = modelId?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty {
+                return m
+            }
+            let liveModels = fetchAntigravityModels(agyPath: agyBin)
+            return ExternalAgentAvailability(antigravityModels: liveModels).preferredAntigravityModel?.id
+        }()
+
         var args: [String] = []
         if let proj = project, !proj.id.isEmpty, !proj.isDefaultCLI {
             args.append(contentsOf: ["--project", proj.id])
+        }
+        if let m = explicitModel {
+            args.append(contentsOf: ["--model", m])
         }
         args.append(contentsOf: [
             "--disable-slash-commands",

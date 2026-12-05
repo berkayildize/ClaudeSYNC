@@ -1078,6 +1078,24 @@ final class ClaudeSYNCTests: XCTestCase {
         XCTAssertEqual(second.externalId, tid)
     }
 
+    func testAntigravityModelsParsingAndSmartDefaultSelection() {
+        let sample = """
+        Fetching available models...
+        gemini-4-neon-high             Gemini 4 Neon (High)
+        gemini-4-carbon-medium         Gemini 4 Carbon (Medium)
+        gemini-4-carbon-low            Gemini 4 Carbon (Low)
+        gemini-pro-orchestrator-neon   Orchestrator (Neon)
+        claude-opus-5-5-high           Claude Opus 5.5 (High)
+        """
+        let parsed = CrossAgentTransferEngine.parseAntigravityModelsOutput(sample)
+        XCTAssertEqual(parsed.count, 5)
+        XCTAssertEqual(parsed[0].id, "gemini-4-neon-high")
+        XCTAssertEqual(parsed[0].displayName, "Gemini 4 Neon (High)")
+
+        let avail = ExternalAgentAvailability(antigravityModels: parsed)
+        XCTAssertEqual(avail.preferredAntigravityModel?.id, "gemini-4-carbon-medium")
+    }
+
     // MARK: - Helper
 
     private func buildSimpleCacheEntry(key: String, body: Data, headers: [String]) -> Data {
