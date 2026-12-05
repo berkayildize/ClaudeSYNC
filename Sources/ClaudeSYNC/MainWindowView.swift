@@ -224,6 +224,9 @@ struct MainWindowView: View {
             }
             let count = viewModel.sourceAccount?.activeSessions.count ?? 0
             return count > 0 ? "\(count)" : nil
+        case .antigravity:
+            let count = viewModel.antigravityConversations.count
+            return count > 0 ? "\(count)" : nil
         case .limits:
             if let pct = viewModel.activeAccount?.usage?.peakPercent { return "\(pct)%" }
             return nil
@@ -345,6 +348,8 @@ struct MainWindowView: View {
                 switch viewModel.mainSection {
                 case .sessions:
                     SessionsWorkspaceView(viewModel: viewModel, isWideLayout: true)
+                case .antigravity:
+                    AntigravityWorkspaceView(viewModel: viewModel)
                 case .limits:
                     LimitsDashboardView(viewModel: viewModel, isWideLayout: true)
                 case .profiles:
@@ -360,6 +365,7 @@ struct MainWindowView: View {
     private var sectionTitle: String {
         switch viewModel.mainSection {
         case .sessions: return l10n.t("Oturumlar", "Sessions")
+        case .antigravity: return l10n.t("Antigravity Köprüsü", "Antigravity Bridge")
         case .limits: return l10n.t("Limitler & Otomatik Geçiş", "Limits & Auto-Failover")
         case .profiles: return l10n.t("Claude Desktop Profilleri", "Claude Desktop Profiles")
         case .settings: return l10n.t("Ayarlar", "Settings")
@@ -372,6 +378,11 @@ struct MainWindowView: View {
             return l10n.t(
                 "Hesaplar arasında yerel oturum kartlarını aktarın, eşitleyin ve bağlam kaybetmeden devam edin",
                 "Transfer and sync local session cards across accounts without losing active context"
+            )
+        case .antigravity:
+            return l10n.t(
+                "Antigravity sohbetlerinizi sıfır token ile doğrudan Claude Code Desktop veya ChatGPT Codex'e aktarın",
+                "Export local Antigravity conversations straight into Claude Code Desktop or ChatGPT Codex with zero tokens"
             )
         case .limits:
             return l10n.t(

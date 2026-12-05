@@ -166,9 +166,13 @@ public struct ClaudeTranscriptExtractor: Sendable {
 
     // MARK: - Render Markdown Handoff Document
 
-    public func renderMarkdownHandoff(for extracted: ExtractedTranscript, isTurkish: Bool) -> String {
+    public func renderMarkdownHandoff(
+        for extracted: ExtractedTranscript,
+        isTurkish: Bool,
+        sourceAgentName: String = "Claude Code"
+    ) -> String {
         var lines: [String] = []
-        lines.append("# Claude Session Handoff: \(extracted.title)")
+        lines.append("# \(sourceAgentName) Session Handoff: \(extracted.title)")
         lines.append("")
         lines.append("> Exported locally by **ClaudeSYNC** (`github.com/berkayildize/ClaudeSYNC`)")
         lines.append("")
@@ -181,7 +185,7 @@ public struct ClaudeTranscriptExtractor: Sendable {
             lines.append("- **Previous Model:** `\(model)`")
         }
         if let cliId = extracted.cliSessionId, !cliId.isEmpty {
-            lines.append("- **Claude Session ID:** `\(cliId)`")
+            lines.append("- **Source Session ID:** `\(cliId)`")
         }
         lines.append("- **Completed Turns:** \(extracted.totalTurnsCount)")
         lines.append("- **Extracted Messages:** \(extracted.turns.count)\(extracted.wasSampledFromLargeFile ? " (head + latest tail from large transcript)" : "")")
@@ -228,7 +232,12 @@ public struct ClaudeTranscriptExtractor: Sendable {
     }
 
     /// Writes the full portable Markdown handoff file atomically with `0600` permissions.
-    public func writeHandoffFile(for extracted: ExtractedTranscript, sessionId: String, isTurkish: Bool) throws -> URL {
+    public func writeHandoffFile(
+        for extracted: ExtractedTranscript,
+        sessionId: String,
+        isTurkish: Bool,
+        sourceAgentName: String = "Claude Code"
+    ) throws -> URL {
         let fm = FileManager.default
         try fm.createDirectory(at: handoffRootDir, withIntermediateDirectories: true)
 
@@ -236,7 +245,7 @@ public struct ClaudeTranscriptExtractor: Sendable {
         let shortId = String(sessionId.replacingOccurrences(of: "local_", with: "").prefix(8))
         let fileName = "\(slug)-\(shortId).md"
         let dstURL = handoffRootDir.appendingPathComponent(fileName, isDirectory: false)
-        let markdown = renderMarkdownHandoff(for: extracted, isTurkish: isTurkish)
+        let markdown = renderMarkdownHandoff(for: extracted, isTurkish: isTurkish, sourceAgentName: sourceAgentName)
 
         let tmpURL = handoffRootDir.appendingPathComponent(".\(fileName).tmp-\(UUID().uuidString)")
         try Data(markdown.utf8).write(to: tmpURL, options: .atomic)

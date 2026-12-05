@@ -1,6 +1,7 @@
 import Foundation
 
 public enum ExternalAgentTarget: String, Codable, CaseIterable, Identifiable, Sendable {
+    case claude = "claude"
     case codex = "codex"
     case antigravity = "antigravity"
 
@@ -8,6 +9,7 @@ public enum ExternalAgentTarget: String, Codable, CaseIterable, Identifiable, Se
 
     public var displayName: String {
         switch self {
+        case .claude: return "Claude Code"
         case .codex: return "ChatGPT Codex"
         case .antigravity: return "Antigravity"
         }
@@ -15,6 +17,7 @@ public enum ExternalAgentTarget: String, Codable, CaseIterable, Identifiable, Se
 
     public var shortBadge: String {
         switch self {
+        case .claude: return "Claude"
         case .codex: return "Codex"
         case .antigravity: return "AGY"
         }
@@ -22,9 +25,84 @@ public enum ExternalAgentTarget: String, Codable, CaseIterable, Identifiable, Se
 }
 
 public enum CrossAgentTransferMode: String, Codable, Equatable, Hashable, Sendable {
+    case nativeClaudeImport = "nativeClaudeImport"
     case nativeCodexImport = "nativeCodexImport"
     case antigravityLiveConversation = "antigravityLiveConversation"
     case markdownHandoff = "markdownHandoff"
+}
+
+public struct AntigravityConversation: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let preview: String
+    public let cwd: String
+    public let projectId: String?
+    public let projectName: String?
+    public let stepCount: Int
+    public let lastModifiedAt: Date
+    public let transcriptPath: URL?
+    public let transcriptSizeBytes: Int64?
+    public let status: String?
+    public let source: String?
+
+    public init(
+        id: String,
+        title: String,
+        preview: String,
+        cwd: String,
+        projectId: String? = nil,
+        projectName: String? = nil,
+        stepCount: Int = 0,
+        lastModifiedAt: Date = Date(),
+        transcriptPath: URL? = nil,
+        transcriptSizeBytes: Int64? = nil,
+        status: String? = nil,
+        source: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.preview = preview
+        self.cwd = cwd
+        self.projectId = projectId
+        self.projectName = projectName
+        self.stepCount = stepCount
+        self.lastModifiedAt = lastModifiedAt
+        self.transcriptPath = transcriptPath
+        self.transcriptSizeBytes = transcriptSizeBytes
+        self.status = status
+        self.source = source
+    }
+
+    public var displayProjectName: String {
+        if let p = projectName?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+            return p
+        }
+        if !cwd.isEmpty {
+            let last = URL(fileURLWithPath: cwd).lastPathComponent
+            if !last.isEmpty && last != "/" { return last }
+        }
+        return ""
+    }
+
+    public var formattedTranscriptSize: String? {
+        guard let bytes = transcriptSizeBytes, bytes > 0 else { return nil }
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = [.useKB, .useMB, .useGB]
+        formatter.countStyle = .file
+        return formatter.string(fromByteCount: bytes)
+    }
+
+    public var agyResumeCommand: String {
+        if !cwd.isEmpty {
+            let escaped = cwd.replacingOccurrences(of: "'", with: "'\\''")
+            return "cd '\(escaped)' && agy --conversation \(id)"
+        }
+        return "agy --conversation \(id)"
+    }
+
+    public var recordSourceKey: String {
+        "agv:\(id)"
+    }
 }
 
 public struct AntigravityProjectInfo: Codable, Equatable, Hashable, Identifiable, Sendable {
@@ -183,6 +261,8 @@ public struct CrossAgentTransferResult: Equatable, Sendable {
     public let alreadyUpToDate: Bool
     public let extractedTurnCount: Int
     public let assistantPreview: String?
+    public let targetAccountId: String?
+    public let targetAccountName: String?
     public let notes: [String]
 
     public init(
@@ -198,6 +278,8 @@ public struct CrossAgentTransferResult: Equatable, Sendable {
         alreadyUpToDate: Bool = false,
         extractedTurnCount: Int = 0,
         assistantPreview: String? = nil,
+        targetAccountId: String? = nil,
+        targetAccountName: String? = nil,
         notes: [String] = []
     ) {
         self.target = target
@@ -212,6 +294,8 @@ public struct CrossAgentTransferResult: Equatable, Sendable {
         self.alreadyUpToDate = alreadyUpToDate
         self.extractedTurnCount = extractedTurnCount
         self.assistantPreview = assistantPreview
+        self.targetAccountId = targetAccountId
+        self.targetAccountName = targetAccountName
         self.notes = notes
     }
 }
@@ -268,8 +352,10 @@ public struct ExtractedTranscript: Equatable, Sendable {
 
 public enum CrossAgentError: LocalizedError, Sendable {
     case missingTranscript(String)
+    case missingAntigravityTranscript(String)
     case cliNotInstalled(ExternalAgentTarget)
     case processLaunchFailed(String)
+    case claudeImportFailed(String)
     case codexImportFailed(String)
     case antigravitySeedFailed(String)
     case timedOut(ExternalAgentTarget)
@@ -278,12 +364,18 @@ public enum CrossAgentError: LocalizedError, Sendable {
         switch self {
         case .missingTranscript(let title):
             return "'\(title)' oturumu için yerel Claude .jsonl konuşma kaydı bulunamadı."
+        case .missingAntigravityTranscript(let title):
+            return "'\(title)' için yerel Antigravity konuşma içeriği bulunamadı."
+        case .cliNotInstalled(.claude):
+            return "Claude Code oturum klasörü bulunamadı."
         case .cliNotInstalled(.codex):
             return "Codex CLI (`codex`) bulunamadı. Lütfen ChatGPT Codex CLI'yı kurun veya Markdown Handoff seçeneğini kullanın."
         case .cliNotInstalled(.antigravity):
             return "Antigravity CLI (`agy`) bulunamadı. Canlı aktarım için `agy` kurulu olmalı; isterseniz anında Markdown Handoff kullanabilirsiniz."
         case .processLaunchFailed(let detail):
             return "Araç başlatılamadı: \(detail)"
+        case .claudeImportFailed(let detail):
+            return "Claude Code aktarımı başarısız oldu: \(detail)"
         case .codexImportFailed(let detail):
             return "Codex aktarımı başarısız oldu: \(detail)"
         case .antigravitySeedFailed(let detail):

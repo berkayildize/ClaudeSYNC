@@ -137,6 +137,25 @@ struct MenuBarContentView: View {
 
             Spacer()
 
+            if !viewModel.antigravityConversations.isEmpty {
+                Button {
+                    viewModel.openAntigravitySectionInMainWindow()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                        Text("Antigravity")
+                            .font(.system(size: 10.5, weight: .medium))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Capsule().fill(Color(nsColor: .systemOrange).opacity(0.12)))
+                }
+                .buttonStyle(TactileScaleButtonStyle())
+                .help(l10n.t("Antigravity sohbetlerini Claude veya Codex'e aktar", "Export Antigravity conversations to Claude or Codex"))
+            }
+
             Button(l10n.t("Uygulamayı Aç", "Open App")) {
                 viewModel.openMainWindow()
             }

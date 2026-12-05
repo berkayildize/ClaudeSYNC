@@ -1,12 +1,16 @@
 import Foundation
 
-/// Orchestrates native cross-agent session transfers from Claude Code Desktop to:
-/// 1. **ChatGPT Codex** — via official `codex app-server` JSON-RPC (`externalAgentConfig/import` + `thread/name/set`, 0 tokens, native rollout + SQLite registration).
-/// 2. **Google Antigravity** — via official `agy` CLI (`--project`, `--output-format json`, `-p`) creating a real Antigravity conversation shared with Antigravity Desktop, plus a full portable Markdown handoff archive.
+/// Orchestrates native bidirectional cross-agent session transfers across:
+/// 1. **Claude Code Desktop → ChatGPT Codex** (official `codex app-server` JSON-RPC, 0 tokens).
+/// 2. **Claude Code Desktop → Google Antigravity** (official `agy` CLI live conversation + `.md` handoff).
+/// 3. **Google Antigravity → Claude Code Desktop** (native `.jsonl` transcript + `local_<uuid>.json` session card, 0 tokens).
+/// 4. **Google Antigravity → ChatGPT Codex** (synthesized native rollout via `codex app-server`, 0 tokens).
 public final class CrossAgentTransferEngine: @unchecked Sendable {
     public let extractor: ClaudeTranscriptExtractor
+    public let antigravityReader: AntigravitySessionReader
     public let recordsFileURL: URL
     public let codexHomeURL: URL
+    public let claudeProjectsDirURL: URL
     public let antigravityProjectsDirURL: URL
 
     private let recordsLock = NSLock()
@@ -14,6 +18,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
 
     public init(
         extractor: ClaudeTranscriptExtractor = ClaudeTranscriptExtractor(),
+        antigravityReader: AntigravitySessionReader = AntigravitySessionReader(),
         recordsFileURL: URL = URL(
             fileURLWithPath: ("~/Library/Application Support/ClaudeSYNC/cross-agent-transfers.json" as NSString).expandingTildeInPath,
             isDirectory: false
@@ -22,15 +27,24 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
             fileURLWithPath: ("~/.codex" as NSString).expandingTildeInPath,
             isDirectory: true
         ),
+        claudeProjectsDirURL: URL = SessionDiscovery.defaultClaudeProjectsDir,
         antigravityProjectsDirURL: URL = URL(
             fileURLWithPath: ("~/.gemini/config/projects" as NSString).expandingTildeInPath,
             isDirectory: true
         )
     ) {
         self.extractor = extractor
+        self.antigravityReader = antigravityReader
         self.recordsFileURL = recordsFileURL
         self.codexHomeURL = codexHomeURL
+        self.claudeProjectsDirURL = claudeProjectsDirURL
         self.antigravityProjectsDirURL = antigravityProjectsDirURL
+    }
+
+    /// Discovers local top-level Antigravity conversations enriched with project metadata.
+    public func discoverAntigravityConversations(projects: [AntigravityProjectInfo]? = nil) -> [AntigravityConversation] {
+        let resolvedProjects = projects ?? loadAntigravityProjects()
+        return antigravityReader.discoverConversations(projects: resolvedProjects)
     }
 
     // MARK: - Environment & Tool Detection
@@ -206,7 +220,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
               FileManager.default.fileExists(atPath: transcriptURL.path) else {
             throw CrossAgentError.missingTranscript(session.title)
         }
-        guard let codexBin = resolveExecutable(named: "codex") else {
+        guard resolveExecutable(named: "codex") != nil else {
             throw CrossAgentError.cliNotInstalled(.codex)
         }
 
@@ -216,6 +230,78 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
         let effectiveCwd = session.cwd.isEmpty
             ? FileManager.default.homeDirectoryForCurrentUser.path
             : session.cwd
+
+        let importOutcome = try runCodexNativeImport(
+            transcriptURL: transcriptURL,
+            effectiveCwd: effectiveCwd,
+            effectiveTitle: effectiveTitle,
+            description: "Import Claude Code session from ClaudeSYNC"
+        )
+        let threadId = importOutcome.threadId
+        let alreadyUpToDate = importOutcome.alreadyUpToDate
+
+        var handoffURL: URL?
+        if alsoWriteMarkdownHandoff {
+            let extracted = extractor.extract(from: session, customTitle: effectiveTitle)
+            handoffURL = try? extractor.writeHandoffFile(for: extracted, sessionId: session.sessionId, isTurkish: isTurkish)
+        }
+
+        let resumeCmd = threadId.map { buildCLIResumeCommand(tool: "codex", args: "resume \($0)", cwd: effectiveCwd) }
+
+        let record = CrossAgentTransferRecord(
+            target: .codex,
+            claudeSessionId: session.sessionId,
+            claudeCliSessionId: session.cliSessionId,
+            sessionTitle: effectiveTitle,
+            cwd: effectiveCwd,
+            externalThreadId: threadId,
+            handoffFilePath: handoffURL?.path,
+            transferredAt: Date(),
+            sourceTurns: session.completedTurns,
+            mode: .nativeCodexImport,
+            resumeCommand: resumeCmd
+        )
+        saveTransferRecord(record)
+
+        var notes: [String] = []
+        if alreadyUpToDate {
+            notes.append(
+                isTurkish
+                    ? "Bu oturumun en güncel hali zaten ChatGPT Codex içinde kayıtlı."
+                    : "The latest version of this session is already imported in ChatGPT Codex."
+            )
+        } else {
+            notes.append(
+                isTurkish
+                    ? "Tüm konuşma geçmişi sıfır token harcayarak yerel Codex veritabanına aktarıldı."
+                    : "Full conversation history migrated natively into Codex with zero tokens used."
+            )
+        }
+
+        return CrossAgentTransferResult(
+            target: .codex,
+            mode: .nativeCodexImport,
+            sessionTitle: effectiveTitle,
+            externalId: threadId,
+            handoffFileURL: handoffURL,
+            resumeCommand: resumeCmd,
+            alreadyUpToDate: alreadyUpToDate,
+            extractedTurnCount: session.completedTurns,
+            notes: notes
+        )
+    }
+
+    private func runCodexNativeImport(
+        transcriptURL: URL,
+        effectiveCwd: String,
+        effectiveTitle: String,
+        description: String
+    ) throws -> (threadId: String?, alreadyUpToDate: Bool) {
+        guard let codexBin = resolveExecutable(named: "codex") else {
+            throw CrossAgentError.cliNotInstalled(.codex)
+        }
+
+        try? FileManager.default.createDirectory(at: codexHomeURL, withIntermediateDirectories: true)
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: codexBin)
@@ -266,7 +352,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
             "params": [
                 "clientInfo": [
                     "name": "ClaudeSYNC",
-                    "version": "0.0.8"
+                    "version": "0.1.0"
                 ]
             ]
         ])
@@ -287,7 +373,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
         // 2. Official SESSIONS Migration Import
         let migrationItem: [String: Any] = [
             "itemType": "SESSIONS",
-            "description": "Import Claude Code session from ClaudeSYNC",
+            "description": description,
             "cwd": effectiveCwd,
             "details": [
                 "plugins": [Any](),
@@ -354,12 +440,11 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
                 ?? "Unknown Codex import failure"
             throw CrossAgentError.codexImportFailed(reason)
         } else {
-            // Empty successes & empty failures means Codex SHA-256 deduplicator already has this exact session imported!
             alreadyUpToDate = true
             threadId = lookupExistingCodexThreadId(forSourcePath: transcriptURL.path)
         }
 
-        // 4. Apply clean Claude session title via `thread/name/set`
+        // 4. Apply exact session title via `thread/name/set`
         if let tid = threadId, !effectiveTitle.isEmpty {
             try? sendRPC([
                 "jsonrpc": "2.0",
@@ -373,55 +458,448 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
             _ = reader.waitForJSON(timeout: 4.0, matching: { ($0["id"] as? Int) == 3 })
         }
 
-        var handoffURL: URL?
-        if alsoWriteMarkdownHandoff {
-            let extracted = extractor.extract(from: session, customTitle: effectiveTitle)
-            handoffURL = try? extractor.writeHandoffFile(for: extracted, sessionId: session.sessionId, isTurkish: isTurkish)
+        return (threadId, alreadyUpToDate)
+    }
+
+    // MARK: - Antigravity → Claude Code Desktop (Native .jsonl + Session Card · 0 Tokens)
+
+    /// Encodes a filesystem path identically to Claude Code's `~/.claude/projects/<encoded-cwd>` naming rule.
+    public static func encodeClaudeProjectFolderName(for cwd: String) -> String {
+        let trimmed = cwd.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != "/" else { return "-" }
+        let out = trimmed.unicodeScalars.map { scalar -> Character in
+            let v = scalar.value
+            let isAsciiAlphaNum = (v >= 0x30 && v <= 0x39) || (v >= 0x41 && v <= 0x5A) || (v >= 0x61 && v <= 0x7A)
+            if isAsciiAlphaNum || scalar == "-" {
+                return Character(scalar)
+            }
+            return "-"
+        }
+        return String(out)
+    }
+
+    /// Exports a Google Antigravity conversation natively into a selected Claude Code Desktop account:
+    /// 1. Synthesizes a clean Claude Code `.jsonl` transcript under `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` (`0600`).
+    /// 2. Writes a native `local_<uuid>.json` Desktop card into `targetAccount.sessionsDir` (`0600`) pinned to top (`lastFocusedAt = now`).
+    /// Zero Anthropic tokens consumed; immediately resumable in Claude Desktop and `claude --resume <id>`.
+    public func exportAntigravityToClaude(
+        conversation: AntigravityConversation,
+        targetAccount: AccountSlot,
+        customTitle: String? = nil,
+        alsoWriteMarkdownHandoff: Bool = false,
+        isTurkish: Bool = true
+    ) throws -> CrossAgentTransferResult {
+        let effectiveTitle = (customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? conversation.title
+
+        let extracted = antigravityReader.extractTranscript(from: conversation, customTitle: effectiveTitle)
+        guard !extracted.turns.isEmpty else {
+            throw CrossAgentError.missingAntigravityTranscript(effectiveTitle)
         }
 
-        let resumeCmd = threadId.map { buildCLIResumeCommand(tool: "codex", args: "resume \($0)", cwd: effectiveCwd) }
+        let fm = FileManager.default
+        let effectiveCwd: String = {
+            if !conversation.cwd.isEmpty && fm.fileExists(atPath: conversation.cwd) {
+                return conversation.cwd
+            }
+            return fm.homeDirectoryForCurrentUser.path
+        }()
 
+        let cliSessionId = UUID().uuidString.lowercased()
+        let localSessionId = "local_\(UUID().uuidString.lowercased())"
+        let encodedFolder = Self.encodeClaudeProjectFolderName(for: effectiveCwd)
+        let projectDir = claudeProjectsDirURL.appendingPathComponent(encodedFolder, isDirectory: true)
+        let jsonlURL = projectDir.appendingPathComponent("\(cliSessionId).jsonl", isDirectory: false)
+
+        let writeStats = try writeSynthesizedClaudeJSONL(
+            extracted: extracted,
+            cliSessionId: cliSessionId,
+            cwd: effectiveCwd,
+            sourceLabel: "Antigravity",
+            to: jsonlURL
+        )
+
+        // Write native Claude Desktop `local_<uuid>.json` session card
+        do {
+            try fm.createDirectory(at: targetAccount.sessionsDir, withIntermediateDirectories: true)
+        } catch {
+            throw CrossAgentError.claudeImportFailed(error.localizedDescription)
+        }
+
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
+        let createdMs = Int64(min(conversation.lastModifiedAt.timeIntervalSince1970, Date().timeIntervalSince1970) * 1000.0)
+        let resolvedRealPath = URL(fileURLWithPath: effectiveCwd).resolvingSymlinksInPath().path
+
+        var cardDict: [String: Any] = [
+            "recordKind": "ccd",
+            "sessionId": localSessionId,
+            "cliSessionId": cliSessionId,
+            "cwd": effectiveCwd,
+            "originCwd": effectiveCwd,
+            "folderPlace": [
+                "cwd": effectiveCwd,
+                "realPath": resolvedRealPath
+            ],
+            "title": effectiveTitle,
+            "titleSource": "user",
+            "titleSetAtMs": Double(nowMs),
+            "createdAt": createdMs > 0 ? createdMs : nowMs,
+            "lastActivityAt": nowMs,
+            "lastFocusedAt": nowMs,
+            "model": "claude-sonnet-4-6",
+            "isArchived": false,
+            "permissionMode": "default",
+            "completedTurns": max(1, writeStats.turnPairsCount),
+            "alwaysAllowedReasons": [Any](),
+            "bridgeSessionIds": [Any]()
+        ]
+        if let lastAssistantUuid = writeStats.lastAssistantUuid {
+            cardDict["lastAssistantUuid"] = lastAssistantUuid
+            cardDict["lastAssistantCliSessionId"] = cliSessionId
+        }
+        let gitDirPath = URL(fileURLWithPath: effectiveCwd, isDirectory: true).appendingPathComponent(".git").path
+        if fm.fileExists(atPath: gitDirPath) {
+            cardDict["gitAnchors"] = [
+                [
+                    "gitRoot": effectiveCwd,
+                    "commonDir": gitDirPath,
+                    "trustedAt": nowMs
+                ]
+            ]
+        }
+
+        let cardURL = targetAccount.sessionsDir.appendingPathComponent("\(localSessionId).json", isDirectory: false)
+        do {
+            let cardData = try JSONSerialization.data(withJSONObject: cardDict, options: [.prettyPrinted, .sortedKeys])
+            try writeAtomic0600(data: cardData, to: cardURL)
+        } catch {
+            throw CrossAgentError.claudeImportFailed(error.localizedDescription)
+        }
+
+        var handoffURL: URL?
+        if alsoWriteMarkdownHandoff {
+            handoffURL = try? extractor.writeHandoffFile(
+                for: extracted,
+                sessionId: conversation.id,
+                isTurkish: isTurkish,
+                sourceAgentName: "Antigravity"
+            )
+        }
+
+        let resumeCmd = buildCLIResumeCommand(tool: "claude", args: "--resume \(cliSessionId)", cwd: effectiveCwd)
         let record = CrossAgentTransferRecord(
-            target: .codex,
-            claudeSessionId: session.sessionId,
-            claudeCliSessionId: session.cliSessionId,
+            target: .claude,
+            claudeSessionId: conversation.recordSourceKey,
+            claudeCliSessionId: conversation.id,
             sessionTitle: effectiveTitle,
             cwd: effectiveCwd,
-            externalThreadId: threadId,
+            externalThreadId: cliSessionId,
+            handoffFilePath: handoffURL?.path,
+            projectId: targetAccount.id,
+            projectName: targetAccount.displayName,
+            transferredAt: Date(),
+            sourceTurns: extracted.turns.count,
+            mode: .nativeClaudeImport,
+            resumeCommand: resumeCmd
+        )
+        saveTransferRecord(record)
+
+        return CrossAgentTransferResult(
+            target: .claude,
+            mode: .nativeClaudeImport,
+            sessionTitle: effectiveTitle,
+            externalId: cliSessionId,
+            handoffFileURL: handoffURL,
+            resumeCommand: resumeCmd,
+            alreadyUpToDate: false,
+            extractedTurnCount: extracted.turns.count,
+            targetAccountId: targetAccount.id,
+            targetAccountName: targetAccount.displayName,
+            notes: [
+                isTurkish
+                    ? "Antigravity konuşması sıfır token ile yerel Claude Code (.jsonl) ve '\(targetAccount.displayName)' oturum kartına dönüştürüldü."
+                    : "Antigravity conversation converted with zero tokens into native Claude Code (.jsonl) and '\(targetAccount.displayName)' desktop card."
+            ]
+        )
+    }
+
+    // MARK: - Antigravity → ChatGPT Codex (Native Rollout via `codex app-server` · 0 Tokens)
+
+    /// Exports a Google Antigravity conversation natively into ChatGPT Codex via official `codex app-server`:
+    /// stages a temporary clean Claude-format `.jsonl` inside `~/.claude/projects/-claudesync-staging/`,
+    /// runs `externalAgentConfig/import` + `thread/name/set`, and deletes the temporary staging file immediately.
+    /// Zero OpenAI tokens consumed; full conversation lives natively inside `~/.codex/sessions/`.
+    public func exportAntigravityToCodex(
+        conversation: AntigravityConversation,
+        customTitle: String? = nil,
+        alsoWriteMarkdownHandoff: Bool = false,
+        isTurkish: Bool = true
+    ) throws -> CrossAgentTransferResult {
+        let effectiveTitle = (customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? conversation.title
+
+        let extracted = antigravityReader.extractTranscript(from: conversation, customTitle: effectiveTitle)
+        guard !extracted.turns.isEmpty else {
+            throw CrossAgentError.missingAntigravityTranscript(effectiveTitle)
+        }
+        guard resolveExecutable(named: "codex") != nil else {
+            throw CrossAgentError.cliNotInstalled(.codex)
+        }
+
+        let fm = FileManager.default
+        let effectiveCwd: String = {
+            if !conversation.cwd.isEmpty && fm.fileExists(atPath: conversation.cwd) {
+                return conversation.cwd
+            }
+            return fm.homeDirectoryForCurrentUser.path
+        }()
+
+        let stagingDir = claudeProjectsDirURL.appendingPathComponent("-claudesync-staging", isDirectory: true)
+        let stagingFile = stagingDir.appendingPathComponent("\(conversation.id).jsonl", isDirectory: false)
+        _ = try writeSynthesizedClaudeJSONL(
+            extracted: extracted,
+            cliSessionId: conversation.id,
+            cwd: effectiveCwd,
+            sourceLabel: "Antigravity",
+            to: stagingFile
+        )
+        defer {
+            try? fm.removeItem(at: stagingFile)
+            if let remaining = try? fm.contentsOfDirectory(atPath: stagingDir.path), remaining.isEmpty {
+                try? fm.removeItem(at: stagingDir)
+            }
+        }
+
+        let importOutcome = try runCodexNativeImport(
+            transcriptURL: stagingFile,
+            effectiveCwd: effectiveCwd,
+            effectiveTitle: effectiveTitle,
+            description: "Import Antigravity conversation from ClaudeSYNC"
+        )
+
+        var handoffURL: URL?
+        if alsoWriteMarkdownHandoff {
+            handoffURL = try? extractor.writeHandoffFile(
+                for: extracted,
+                sessionId: conversation.id,
+                isTurkish: isTurkish,
+                sourceAgentName: "Antigravity"
+            )
+        }
+
+        let resumeCmd = importOutcome.threadId.map { buildCLIResumeCommand(tool: "codex", args: "resume \($0)", cwd: effectiveCwd) }
+        let record = CrossAgentTransferRecord(
+            target: .codex,
+            claudeSessionId: conversation.recordSourceKey,
+            claudeCliSessionId: conversation.id,
+            sessionTitle: effectiveTitle,
+            cwd: effectiveCwd,
+            externalThreadId: importOutcome.threadId,
             handoffFilePath: handoffURL?.path,
             transferredAt: Date(),
-            sourceTurns: session.completedTurns,
+            sourceTurns: extracted.turns.count,
             mode: .nativeCodexImport,
             resumeCommand: resumeCmd
         )
         saveTransferRecord(record)
 
-        var notes: [String] = []
-        if alreadyUpToDate {
-            notes.append(
-                isTurkish
-                    ? "Bu oturumun en güncel hali zaten ChatGPT Codex içinde kayıtlı."
-                    : "The latest version of this session is already imported in ChatGPT Codex."
-            )
-        } else {
-            notes.append(
-                isTurkish
-                    ? "Tüm konuşma geçmişi sıfır token harcayarak yerel Codex veritabanına aktarıldı."
-                    : "Full conversation history migrated natively into Codex with zero tokens used."
-            )
-        }
+        let note = importOutcome.alreadyUpToDate
+            ? (isTurkish
+                ? "Bu Antigravity sohbetinin en güncel hali zaten ChatGPT Codex içinde kayıtlı."
+                : "The latest version of this Antigravity conversation is already imported in ChatGPT Codex.")
+            : (isTurkish
+                ? "Antigravity konuşma geçmişi sıfır token harcayarak yerel Codex veritabanına aktarıldı."
+                : "Antigravity conversation history migrated natively into Codex with zero tokens used.")
 
         return CrossAgentTransferResult(
             target: .codex,
             mode: .nativeCodexImport,
             sessionTitle: effectiveTitle,
-            externalId: threadId,
+            externalId: importOutcome.threadId,
             handoffFileURL: handoffURL,
             resumeCommand: resumeCmd,
-            alreadyUpToDate: alreadyUpToDate,
-            extractedTurnCount: session.completedTurns,
-            notes: notes
+            alreadyUpToDate: importOutcome.alreadyUpToDate,
+            extractedTurnCount: extracted.turns.count,
+            notes: [note]
         )
+    }
+
+    /// Exports an instant 0-token Markdown handoff from an Antigravity conversation for Claude or Codex.
+    public func exportAntigravityMarkdownHandoff(
+        conversation: AntigravityConversation,
+        target: ExternalAgentTarget,
+        customTitle: String? = nil,
+        isTurkish: Bool = true
+    ) throws -> CrossAgentTransferResult {
+        let effectiveTitle = (customTitle?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? conversation.title
+        let effectiveCwd = conversation.cwd.isEmpty
+            ? FileManager.default.homeDirectoryForCurrentUser.path
+            : conversation.cwd
+
+        let extracted = antigravityReader.extractTranscript(from: conversation, customTitle: effectiveTitle)
+        let handoffURL = try extractor.writeHandoffFile(
+            for: extracted,
+            sessionId: conversation.id,
+            isTurkish: isTurkish,
+            sourceAgentName: "Antigravity"
+        )
+        let clipboardPrompt = buildClipboardHandoffPrompt(
+            title: effectiveTitle,
+            handoffURL: handoffURL,
+            extracted: extracted,
+            isTurkish: isTurkish,
+            sourceAgentName: "Antigravity"
+        )
+
+        let record = CrossAgentTransferRecord(
+            target: target,
+            claudeSessionId: conversation.recordSourceKey,
+            claudeCliSessionId: conversation.id,
+            sessionTitle: effectiveTitle,
+            cwd: effectiveCwd,
+            externalThreadId: nil,
+            handoffFilePath: handoffURL.path,
+            transferredAt: Date(),
+            sourceTurns: extracted.turns.count,
+            mode: .markdownHandoff,
+            resumeCommand: nil
+        )
+        saveTransferRecord(record)
+
+        return CrossAgentTransferResult(
+            target: target,
+            mode: .markdownHandoff,
+            sessionTitle: effectiveTitle,
+            externalId: nil,
+            handoffFileURL: handoffURL,
+            clipboardPrompt: clipboardPrompt,
+            resumeCommand: nil,
+            alreadyUpToDate: false,
+            extractedTurnCount: extracted.turns.count,
+            notes: [
+                isTurkish
+                    ? "Temiz Markdown bağlam dosyası kaydedildi ve hazır devralma istemi panoya kopyalandı."
+                    : "Clean Markdown context file saved and ready-to-paste handoff prompt copied."
+            ]
+        )
+    }
+
+    private func writeSynthesizedClaudeJSONL(
+        extracted: ExtractedTranscript,
+        cliSessionId: String,
+        cwd: String,
+        sourceLabel: String,
+        to fileURL: URL
+    ) throws -> (lastAssistantUuid: String?, turnPairsCount: Int) {
+        let selectedTurns: [ExtractedTurn]
+        if extracted.turns.count > 120 {
+            selectedTurns = Array(extracted.turns.prefix(10)) + Array(extracted.turns.suffix(110))
+        } else {
+            selectedTurns = extracted.turns
+        }
+
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        var linesData = Data()
+        var parentUuid: String? = nil
+        var lastAssistantUuid: String? = nil
+        var turnPairs = 0
+
+        let baseDate = selectedTurns.first?.timestamp ?? Date().addingTimeInterval(-Double(selectedTurns.count * 10))
+
+        for (idx, turn) in selectedTurns.enumerated() {
+            let msgUuid = UUID().uuidString.lowercased()
+            let tsDate = turn.timestamp ?? baseDate.addingTimeInterval(Double(idx * 5))
+            let tsStr = isoFormatter.string(from: tsDate)
+
+            var textBody = turn.text
+            if textBody.count > 24_000 {
+                let endIdx = textBody.index(textBody.startIndex, offsetBy: 24_000)
+                textBody = String(textBody[..<endIdx]) + "\n… [truncated by ClaudeSYNC]"
+            }
+            if idx == 0 && turn.role == .user {
+                var headerParts = ["[Imported from \(sourceLabel) via ClaudeSYNC — Session: \(extracted.title)]"]
+                if !extracted.touchedFiles.isEmpty {
+                    headerParts.append("Key files touched: " + extracted.touchedFiles.prefix(15).joined(separator: ", "))
+                }
+                textBody = headerParts.joined(separator: "\n") + "\n\n" + textBody
+            }
+
+            let record: [String: Any]
+            if turn.role == .user {
+                record = [
+                    "type": "user",
+                    "uuid": msgUuid,
+                    "parentUuid": parentUuid as Any? ?? NSNull(),
+                    "isSidechain": false,
+                    "userType": "external",
+                    "cwd": cwd,
+                    "sessionId": cliSessionId,
+                    "version": "2.1.323",
+                    "timestamp": tsStr,
+                    "message": [
+                        "role": "user",
+                        "content": textBody
+                    ]
+                ]
+            } else {
+                lastAssistantUuid = msgUuid
+                turnPairs += 1
+                let syntheticMsgId = "msg_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24)
+                record = [
+                    "type": "assistant",
+                    "uuid": msgUuid,
+                    "parentUuid": parentUuid as Any? ?? NSNull(),
+                    "isSidechain": false,
+                    "userType": "external",
+                    "cwd": cwd,
+                    "sessionId": cliSessionId,
+                    "version": "2.1.323",
+                    "timestamp": tsStr,
+                    "message": [
+                        "id": syntheticMsgId,
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "claude-sonnet-4-6",
+                        "content": [
+                            [
+                                "type": "text",
+                                "text": textBody
+                            ]
+                        ],
+                        "stop_reason": "end_turn"
+                    ]
+                ]
+            }
+
+            let encoded = try JSONSerialization.data(withJSONObject: record)
+            linesData.append(encoded)
+            linesData.append(0x0A)
+            parentUuid = msgUuid
+        }
+
+        try writeAtomic0600(data: linesData, to: fileURL)
+        return (lastAssistantUuid, max(turnPairs, (selectedTurns.count + 1) / 2))
+    }
+
+    private func writeAtomic0600(data: Data, to dstURL: URL) throws {
+        let fm = FileManager.default
+        let dir = dstURL.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tmpURL = dir.appendingPathComponent(".\(dstURL.lastPathComponent).tmp-\(UUID().uuidString)")
+        try data.write(to: tmpURL, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
+        if fm.fileExists(atPath: dstURL.path) {
+            _ = try fm.replaceItemAt(dstURL, withItemAt: tmpURL)
+        } else {
+            try fm.moveItem(at: tmpURL, to: dstURL)
+        }
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dstURL.path)
     }
 
     // MARK: - Antigravity Transfer (`agy` Live Conversation + Portable Markdown Handoff)
@@ -714,6 +1192,16 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
         return map
     }
 
+    /// Loads saved transfer records keyed by Antigravity conversation ID (`conversation.id`).
+    public func loadAntigravityTransferRecordsMap() -> [String: [ExternalAgentTarget: CrossAgentTransferRecord]] {
+        var map: [String: [ExternalAgentTarget: CrossAgentTransferRecord]] = [:]
+        for rec in loadSavedRecords() where rec.claudeSessionId.hasPrefix("agv:") {
+            let convId = String(rec.claudeSessionId.dropFirst(4))
+            map[convId, default: [:]][rec.target] = rec
+        }
+        return map
+    }
+
     private func loadSavedRecords() -> [CrossAgentTransferRecord] {
         recordsLock.lock()
         defer { recordsLock.unlock() }
@@ -803,12 +1291,13 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
         title: String,
         handoffURL: URL,
         extracted: ExtractedTranscript,
-        isTurkish: Bool
+        isTurkish: Bool,
+        sourceAgentName: String = "Claude Code"
     ) -> String {
         let recentUser = extracted.turns.last(where: { $0.role == .user })?.text.prefix(400) ?? ""
         if isTurkish {
             return """
-            Claude Code oturumumdan devam ediyoruz: "\(title)"
+            \(sourceAgentName) oturumumdan devam ediyoruz: "\(title)"
             Proje dizini: \(extracted.cwd.isEmpty ? "(belirtilmedi)" : extracted.cwd)
             Tam oturum geçmişi ve dosya listesi şu yerel dosyada:
             \(handoffURL.path)
@@ -817,7 +1306,7 @@ public final class CrossAgentTransferEngine: @unchecked Sendable {
             """
         } else {
             return """
-            Continuing my Claude Code session: "\(title)"
+            Continuing my \(sourceAgentName) session: "\(title)"
             Project directory: \(extracted.cwd.isEmpty ? "(unspecified)" : extracted.cwd)
             The full cleaned transcript and touched file list are saved locally at:
             \(handoffURL.path)

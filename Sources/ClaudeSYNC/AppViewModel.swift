@@ -48,6 +48,7 @@ enum PopoverTab: String, CaseIterable, Identifiable {
 
 enum MainAppSection: String, CaseIterable, Identifiable {
     case sessions = "sessions"
+    case antigravity = "antigravity"
     case limits = "limits"
     case profiles = "profiles"
     case settings = "settings"
@@ -57,6 +58,7 @@ enum MainAppSection: String, CaseIterable, Identifiable {
     func title(_ l10n: L10n) -> String {
         switch self {
         case .sessions: return l10n.t("Oturumlar", "Sessions")
+        case .antigravity: return l10n.t("Antigravity", "Antigravity")
         case .limits: return l10n.t("Limitler", "Limits")
         case .profiles: return l10n.t("Profiller", "Profiles")
         case .settings: return l10n.t("Ayarlar", "Settings")
@@ -66,9 +68,26 @@ enum MainAppSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .sessions: return "rectangle.stack.fill"
+        case .antigravity: return "sparkles"
         case .limits: return "gauge.with.dots.needle.67percent"
         case .profiles: return "macwindow.on.rectangle"
         case .settings: return "gearshape.fill"
+        }
+    }
+}
+
+enum AntigravityFilter: String, CaseIterable, Identifiable {
+    case all = "all"
+    case notExported = "notExported"
+    case exported = "exported"
+
+    var id: String { rawValue }
+
+    func shortTitle(_ l10n: L10n) -> String {
+        switch self {
+        case .all: return l10n.t("Tümü", "All")
+        case .notExported: return l10n.t("Yeni", "New")
+        case .exported: return l10n.t("Aktarılanlar", "Exported")
         }
     }
 }
@@ -140,7 +159,7 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var lastAutoCardSyncAt: Date?
     @Published private(set) var appearanceTick: Int = 0
 
-    // Cross-Agent Export (ChatGPT Codex + Google Antigravity)
+    // Cross-Agent Export (Claude ↔ ChatGPT Codex ↔ Google Antigravity)
     @Published var externalAgentAvailability: ExternalAgentAvailability = .empty
     @Published private(set) var crossAgentRecordsBySessionId: [String: [ExternalAgentTarget: CrossAgentTransferRecord]] = [:]
     @Published var crossAgentSheetSession: ClaudeSessionCard?
@@ -148,6 +167,17 @@ final class AppViewModel: ObservableObject {
     @Published var isExportingCrossAgent: Bool = false
     @Published var lastCrossAgentResult: CrossAgentTransferResult?
     @Published var lastCrossAgentError: String?
+
+    // Antigravity → Claude / Codex Bridge
+    @Published var antigravityConversations: [AntigravityConversation] = []
+    @Published var antigravitySearchText: String = ""
+    @Published var antigravityFilter: AntigravityFilter = .all
+    @Published private(set) var antigravityRecordsById: [String: [ExternalAgentTarget: CrossAgentTransferRecord]] = [:]
+    @Published var antigravitySheetConversation: AntigravityConversation?
+    @Published var antigravityPreferredTarget: ExternalAgentTarget = .claude
+    @Published var isExportingAntigravity: Bool = false
+    @Published var lastAntigravityResult: CrossAgentTransferResult?
+    @Published var lastAntigravityError: String?
 
     var openMainWindowAction: (() -> Void)?
     var languageChangedAction: (() -> Void)?
@@ -549,6 +579,8 @@ final class AppViewModel: ObservableObject {
             let allCards = discovered.flatMap(\.sessions)
             let xRecords = xEngine.loadTransferRecordsMap(for: allCards)
             let xAvail = shouldDetectAgents ? xEngine.detectAvailability() : nil
+            let agvConversations = xEngine.discoverAntigravityConversations(projects: xAvail?.antigravityProjects)
+            let agvRecords = xEngine.loadAntigravityTransferRecordsMap()
 
             let finalDiscovered = discovered
             let finalSyncedCount = syncedCount
@@ -560,6 +592,12 @@ final class AppViewModel: ObservableObject {
                 if accountsChanged { self.accounts = finalDiscovered }
                 if self.crossAgentRecordsBySessionId != xRecords {
                     self.crossAgentRecordsBySessionId = xRecords
+                }
+                if self.antigravityConversations != agvConversations {
+                    self.antigravityConversations = agvConversations
+                }
+                if self.antigravityRecordsById != agvRecords {
+                    self.antigravityRecordsById = agvRecords
                 }
                 if let xAvail, self.externalAgentAvailability != xAvail {
                     self.externalAgentAvailability = xAvail
@@ -1561,9 +1599,253 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    // MARK: - Antigravity → Claude Code & ChatGPT Codex Bridge
+
+    var filteredAntigravityConversations: [AntigravityConversation] {
+        let base: [AntigravityConversation]
+        switch antigravityFilter {
+        case .all:
+            base = antigravityConversations
+        case .notExported:
+            base = antigravityConversations.filter { (antigravityRecordsById[$0.id]?.isEmpty ?? true) }
+        case .exported:
+            base = antigravityConversations.filter { !(antigravityRecordsById[$0.id]?.isEmpty ?? true) }
+        }
+
+        let query = antigravitySearchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !query.isEmpty else { return base }
+        return base.filter {
+            $0.title.lowercased().contains(query) ||
+            $0.displayProjectName.lowercased().contains(query) ||
+            $0.cwd.lowercased().contains(query) ||
+            $0.preview.lowercased().contains(query)
+        }
+    }
+
+    func antigravityRecords(for conversation: AntigravityConversation) -> [ExternalAgentTarget: CrossAgentTransferRecord] {
+        antigravityRecordsById[conversation.id] ?? [:]
+    }
+
+    func openAntigravitySectionInMainWindow() {
+        mainSection = .antigravity
+        openMainWindow()
+    }
+
+    func openAntigravitySheet(for conversation: AntigravityConversation, preferredTarget: ExternalAgentTarget = .claude) {
+        antigravityPreferredTarget = preferredTarget
+        lastAntigravityResult = nil
+        lastAntigravityError = nil
+        antigravitySheetConversation = conversation
+        if externalAgentAvailability == .empty {
+            let xEngine = crossAgentEngine
+            Task.detached(priority: .userInitiated) {
+                let avail = xEngine.detectAvailability()
+                await MainActor.run { [weak self] in
+                    self?.externalAgentAvailability = avail
+                }
+            }
+        }
+    }
+
+    func closeAntigravitySheet() {
+        antigravitySheetConversation = nil
+        lastAntigravityResult = nil
+        lastAntigravityError = nil
+    }
+
+    func exportAntigravityToClaude(
+        _ conversation: AntigravityConversation,
+        targetAccount: AccountSlot,
+        customTitle: String? = nil,
+        alsoWriteMarkdown: Bool = false
+    ) {
+        guard !isExportingAntigravity else { return }
+        isExportingAntigravity = true
+        lastAntigravityError = nil
+        lastAntigravityResult = nil
+
+        let engine = crossAgentEngine
+        let isTr = isTurkish
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try engine.exportAntigravityToClaude(
+                    conversation: conversation,
+                    targetAccount: targetAccount,
+                    customTitle: customTitle,
+                    alsoWriteMarkdownHandoff: alsoWriteMarkdown,
+                    isTurkish: isTr
+                )
+                let updatedRecords = engine.loadAntigravityTransferRecordsMap()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingAntigravity = false
+                    self.lastAntigravityResult = result
+                    self.antigravityRecordsById = updatedRecords
+                    let quickAction: StatusBanner.QuickAction = targetAccount.isDefaultProfile
+                        ? .reloadDefaultClaude
+                        : .launchOrReloadTargetProfile(
+                            accountId: targetAccount.id,
+                            label: self.l10n.t("\(targetAccount.displayName) Yenile", "Reload \(targetAccount.displayName)")
+                        )
+                    self.statusBanner = StatusBanner(
+                        kind: .success,
+                        title: self.l10n.t(
+                            "Claude Code'a aktarıldı: \(result.sessionTitle)",
+                            "Imported to Claude Code: \(result.sessionTitle)"
+                        ),
+                        detail: self.l10n.t(
+                            "\(targetAccount.displayName) hesabına 0 token ile eklendi (\(result.extractedTurnCount) mesaj). Claude Desktop'ı yenileyerek hemen devam edebilirsiniz.",
+                            "Added to \(targetAccount.displayName) with 0 tokens (\(result.extractedTurnCount) messages). Reload Claude Desktop to continue right away."
+                        ),
+                        quickAction: quickAction
+                    )
+                    self.refresh(userInitiated: false)
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingAntigravity = false
+                    self.lastAntigravityError = error.localizedDescription
+                    self.statusBanner = StatusBanner(
+                        kind: .error,
+                        title: self.l10n.t("Claude Code aktarımı başarısız", "Claude Code import failed"),
+                        detail: error.localizedDescription,
+                        quickAction: nil
+                    )
+                }
+            }
+        }
+    }
+
+    func exportAntigravityToCodex(
+        _ conversation: AntigravityConversation,
+        customTitle: String? = nil,
+        alsoWriteMarkdown: Bool = false
+    ) {
+        guard !isExportingAntigravity else { return }
+        isExportingAntigravity = true
+        lastAntigravityError = nil
+        lastAntigravityResult = nil
+
+        let engine = crossAgentEngine
+        let isTr = isTurkish
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try engine.exportAntigravityToCodex(
+                    conversation: conversation,
+                    customTitle: customTitle,
+                    alsoWriteMarkdownHandoff: alsoWriteMarkdown,
+                    isTurkish: isTr
+                )
+                let updatedRecords = engine.loadAntigravityTransferRecordsMap()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingAntigravity = false
+                    self.lastAntigravityResult = result
+                    self.antigravityRecordsById = updatedRecords
+                    let shortId = result.externalId.map { String($0.prefix(8)) } ?? ""
+                    self.statusBanner = StatusBanner(
+                        kind: .success,
+                        title: result.alreadyUpToDate
+                            ? self.l10n.t("Codex'te zaten güncel: \(result.sessionTitle)", "Already up to date in Codex: \(result.sessionTitle)")
+                            : self.l10n.t("ChatGPT Codex'e aktarıldı: \(result.sessionTitle)", "Imported to ChatGPT Codex: \(result.sessionTitle)"),
+                        detail: shortId.isEmpty
+                            ? self.l10n.t("Antigravity sohbeti 0 token ile yerel Codex veritabanına aktarıldı.", "Antigravity conversation imported natively into Codex with 0 tokens.")
+                            : self.l10n.t("Thread #\(shortId) · ChatGPT Codex uygulamasında veya `codex resume` ile devam edebilirsiniz.", "Thread #\(shortId) · Continue in ChatGPT Codex or via `codex resume`."),
+                        quickAction: nil
+                    )
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingAntigravity = false
+                    self.lastAntigravityError = error.localizedDescription
+                    self.statusBanner = StatusBanner(
+                        kind: .error,
+                        title: self.l10n.t("Codex aktarımı başarısız", "Codex transfer failed"),
+                        detail: error.localizedDescription,
+                        quickAction: nil
+                    )
+                }
+            }
+        }
+    }
+
+    func exportAntigravityMarkdownHandoff(
+        _ conversation: AntigravityConversation,
+        target: ExternalAgentTarget,
+        customTitle: String? = nil
+    ) {
+        guard !isExportingAntigravity else { return }
+        isExportingAntigravity = true
+        lastAntigravityError = nil
+        lastAntigravityResult = nil
+
+        let engine = crossAgentEngine
+        let isTr = isTurkish
+
+        Task.detached(priority: .userInitiated) {
+            do {
+                let result = try engine.exportAntigravityMarkdownHandoff(
+                    conversation: conversation,
+                    target: target,
+                    customTitle: customTitle,
+                    isTurkish: isTr
+                )
+                let updatedRecords = engine.loadAntigravityTransferRecordsMap()
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingAntigravity = false
+                    self.lastAntigravityResult = result
+                    self.antigravityRecordsById = updatedRecords
+                    if let clip = result.clipboardPrompt, !clip.isEmpty {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(clip, forType: .string)
+                    }
+                    self.statusBanner = StatusBanner(
+                        kind: .success,
+                        title: self.l10n.t("Markdown Handoff hazır ve panoya kopyalandı", "Markdown handoff ready & copied"),
+                        detail: result.handoffFileURL?.lastPathComponent,
+                        quickAction: nil
+                    )
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self else { return }
+                    self.isExportingAntigravity = false
+                    self.lastAntigravityError = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    func reloadClaudeForAccount(id accountId: String?) {
+        if let accountId,
+           let slot = accounts.first(where: { $0.id == accountId }),
+           let profile = settings.allProfiles.first(where: {
+               $0.expandedURL.standardizedFileURL.path == slot.profileDataDir.standardizedFileURL.path
+           }) {
+            reloadProfile(profile)
+        } else {
+            reloadDefaultClaudeDesktop()
+        }
+    }
+
+    func revealAntigravityFolder(_ conversation: AntigravityConversation) {
+        guard !conversation.cwd.isEmpty else { return }
+        let url = URL(fileURLWithPath: conversation.cwd)
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
     func openExternalApp(for target: ExternalAgentTarget, preferIDE: Bool = false) {
         let appPath: String
         switch target {
+        case .claude:
+            appPath = "/Applications/Claude.app"
         case .codex:
             appPath = "/Applications/ChatGPT.app"
         case .antigravity:
@@ -1817,6 +2099,105 @@ final class AppViewModel: ObservableObject {
         sourceAccountId = slot1.id
         targetAccountId = slot2.id
         lastRefreshedAt = now
+        externalAgentAvailability = ExternalAgentAvailability(
+            codexCLIPath: "/usr/local/bin/codex",
+            codexAppInstalled: true,
+            agyCLIPath: "/usr/local/bin/agy",
+            antigravityAppInstalled: true,
+            antigravityIDEInstalled: true,
+            antigravityProjects: [
+                AntigravityProjectInfo(id: "proj-voice", name: "voice-engine", folderPaths: ["/Users/demo/dev/voice-engine"]),
+                AntigravityProjectInfo(id: "proj-saas", name: "saas-api", folderPaths: ["/Users/demo/dev/saas-api"])
+            ],
+            antigravityModels: [
+                AntigravityModelInfo(id: "gemini-4-carbon-medium", displayName: "Gemini 4 Carbon (Medium)"),
+                AntigravityModelInfo(id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)")
+            ]
+        )
+        antigravityConversations = [
+            AntigravityConversation(
+                id: "agv-demo-1",
+                title: demoTurkish ? "E-Fatura XML İmzalama & Entegrasyon Testi" : "Realtime WebRTC Audio & VAD Pipeline",
+                preview: demoTurkish ? "XML imza doğrulama akışını düzenle" : "Tune low-latency audio chunking",
+                cwd: "/Users/demo/dev/voice-engine",
+                projectId: "proj-voice",
+                projectName: "voice-engine",
+                stepCount: 418,
+                lastModifiedAt: now.addingTimeInterval(-600),
+                transcriptPath: URL(fileURLWithPath: "/tmp/agv-demo-1.jsonl"),
+                transcriptSizeBytes: 3_420_000
+            ),
+            AntigravityConversation(
+                id: "agv-demo-2",
+                title: demoTurkish ? "SwiftUI Yerel Menü Bar Mimarisi" : "SwiftUI Native Menu Bar Architecture",
+                preview: demoTurkish ? "Kqueue izleyicileri ile anlık limit okuma" : "Instant kqueue cache telemetry",
+                cwd: "/Users/demo/dev/claudesync",
+                projectId: nil,
+                projectName: nil,
+                stepCount: 285,
+                lastModifiedAt: now.addingTimeInterval(-3600 * 2),
+                transcriptPath: URL(fileURLWithPath: "/tmp/agv-demo-2.jsonl"),
+                transcriptSizeBytes: 1_890_000
+            ),
+            AntigravityConversation(
+                id: "agv-demo-3",
+                title: demoTurkish ? "Stripe Fatura Webhook & Idempotency" : "Stripe Billing Webhook Idempotency",
+                preview: demoTurkish ? "Tekrarlanan webhook koruması" : "Deduplicate retried invoice webhooks",
+                cwd: "/Users/demo/dev/saas-api",
+                projectId: "proj-saas",
+                projectName: "saas-api",
+                stepCount: 164,
+                lastModifiedAt: now.addingTimeInterval(-3600 * 8),
+                transcriptPath: URL(fileURLWithPath: "/tmp/agv-demo-3.jsonl"),
+                transcriptSizeBytes: 940_000
+            ),
+            AntigravityConversation(
+                id: "agv-demo-4",
+                title: demoTurkish ? "Android Mobil Uygulama Tasarım Revizyonu" : "Mobile Push Notification Extension",
+                preview: demoTurkish ? "Karanlık mod kontrast iyileştirmesi" : "Dark mode surface refinements",
+                cwd: "/Users/demo/dev/mobile-app",
+                projectId: nil,
+                projectName: nil,
+                stepCount: 92,
+                lastModifiedAt: now.addingTimeInterval(-3600 * 26),
+                transcriptPath: URL(fileURLWithPath: "/tmp/agv-demo-4.jsonl"),
+                transcriptSizeBytes: 512_000
+            )
+        ]
+        antigravityRecordsById = [
+            "agv-demo-1": [
+                .claude: CrossAgentTransferRecord(
+                    target: .claude,
+                    claudeSessionId: "agv:agv-demo-1",
+                    claudeCliSessionId: "agv-demo-1",
+                    sessionTitle: antigravityConversations[0].title,
+                    cwd: "/Users/demo/dev/voice-engine",
+                    externalThreadId: "c1a2b3d4-0000-4000-8000-000000000099",
+                    handoffFilePath: nil,
+                    projectId: slot1.id,
+                    projectName: slot1.displayName,
+                    transferredAt: now.addingTimeInterval(-300),
+                    sourceTurns: 42,
+                    mode: .nativeClaudeImport,
+                    resumeCommand: "cd '/Users/demo/dev/voice-engine' && claude --resume c1a2b3d4-0000-4000-8000-000000000099"
+                )
+            ],
+            "agv-demo-2": [
+                .codex: CrossAgentTransferRecord(
+                    target: .codex,
+                    claudeSessionId: "agv:agv-demo-2",
+                    claudeCliSessionId: "agv-demo-2",
+                    sessionTitle: antigravityConversations[1].title,
+                    cwd: "/Users/demo/dev/claudesync",
+                    externalThreadId: "01a2b3c4-0000-7000-8000-000000000077",
+                    handoffFilePath: nil,
+                    transferredAt: now.addingTimeInterval(-1800),
+                    sourceTurns: 30,
+                    mode: .nativeCodexImport,
+                    resumeCommand: "cd '/Users/demo/dev/claudesync' && codex resume 01a2b3c4-0000-7000-8000-000000000077"
+                )
+            ]
+        ]
         recomputeRelationCaches()
     }
 }

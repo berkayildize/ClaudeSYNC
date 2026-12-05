@@ -41,6 +41,8 @@ enum SnapshotRenderer {
         viewModel.isShowingOnboarding = false
         let mainSpecs: [(MainAppSection, NSAppearance.Name, String)] = [
             (.sessions, .darkAqua, "app-main-dark.png"),
+            (.antigravity, .darkAqua, "app-antigravity-dark.png"),
+            (.antigravity, .aqua, "app-antigravity-light.png"),
             (.limits, .darkAqua, "app-limits-dark.png"),
             (.profiles, .darkAqua, "app-profiles-dark.png"),
             (.settings, .darkAqua, "app-settings-dark.png"),
@@ -113,6 +115,21 @@ enum SnapshotRenderer {
                 to: outputDir.appendingPathComponent("app-cross-agent-sheet-dark.png")
             )
             print("Saved app-cross-agent-sheet-dark.png")
+        }
+
+        // 6. Antigravity → Claude / Codex Export Sheet Showcase
+        if let firstConv = viewModel.antigravityConversations.first {
+            viewModel.antigravityPreferredTarget = .claude
+            await renderWindow(
+                content: AntigravityTransferSheet(viewModel: viewModel, conversation: firstConv),
+                width: 520,
+                height: 470,
+                appearanceName: .darkAqua,
+                isDark: true,
+                showTrafficLights: false,
+                to: outputDir.appendingPathComponent("app-antigravity-sheet-dark.png")
+            )
+            print("Saved app-antigravity-sheet-dark.png")
         }
     }
 

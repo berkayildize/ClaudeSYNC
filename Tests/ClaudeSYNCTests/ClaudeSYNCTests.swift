@@ -1,5 +1,6 @@
 import ClaudeSYNCCore
 import Foundation
+import SQLite3
 import XCTest
 
 final class ClaudeSYNCTests: XCTestCase {
@@ -1094,6 +1095,283 @@ final class ClaudeSYNCTests: XCTestCase {
 
         let avail = ExternalAgentAvailability(antigravityModels: parsed)
         XCTAssertEqual(avail.preferredAntigravityModel?.id, "gemini-4-carbon-medium")
+    }
+
+    func testPbtxtTitleOctalAndUTF8DecodingAndWorkspaceResolution() {
+        // Protobuf-text octal UTF-8 escape for Turkish characters: Ç (\303\207), ğ (\304\237), ı (\304\261)
+        let octalPbtxt = Data(#"title:"Retell ElevenLabs AI \303\207a\304\237r\304\261 Merkezi"  last_user_view_time:{seconds:1794988603}"#.utf8)
+        XCTAssertEqual(AntigravitySessionReader.parsePbtxtTitle(from: octalPbtxt), "Retell ElevenLabs AI Çağrı Merkezi")
+
+        // Raw UTF-8 + escaped quote
+        let utf8Pbtxt = Data("title:\"EAYPi \\\"Android\\\" Geliştirme\" last_user_view_time:{seconds:1}".utf8)
+        XCTAssertEqual(AntigravitySessionReader.parsePbtxtTitle(from: utf8Pbtxt), "EAYPi \"Android\" Geliştirme")
+
+        // Workspace URI skips root "file:///" and picks real project path
+        let ws = #"["file:///","file:///Users/demo/dev/eaypi"]"#
+        XCTAssertEqual(
+            AntigravitySessionReader.resolveWorkspacePath(workspaceURIsJSON: ws, fallbackProject: nil),
+            "/Users/demo/dev/eaypi"
+        )
+
+        // Falls back to project folder when workspace_uris is empty
+        let proj = AntigravityProjectInfo(id: "p1", name: "eaypi", folderPaths: ["/Users/demo/dev/eaypi-fallback"])
+        XCTAssertEqual(
+            AntigravitySessionReader.resolveWorkspacePath(workspaceURIsJSON: "", fallbackProject: proj),
+            "/Users/demo/dev/eaypi-fallback"
+        )
+
+        // Claude project folder encoding rule
+        XCTAssertEqual(
+            CrossAgentTransferEngine.encodeClaudeProjectFolderName(for: "/Users/berkay/.gemini/antigravity/scratch/ClaudeSYNC"),
+            "-Users-berkay--gemini-antigravity-scratch-ClaudeSYNC"
+        )
+        XCTAssertEqual(
+            CrossAgentTransferEngine.encodeClaudeProjectFolderName(for: "/Users/berkay/Desktop/21062026 Yedek/Proje"),
+            "-Users-berkay-Desktop-21062026-Yedek-Proje"
+        )
+    }
+
+    func testAntigravitySessionReaderDiscoveryAndTranscriptExtraction() throws {
+        let fm = FileManager.default
+        let agvRoot = tempRoot.appendingPathComponent("agv-root", isDirectory: true)
+        let annDir = agvRoot.appendingPathComponent("annotations", isDirectory: true)
+        let convId = "11111111-2222-4333-8444-555555555555"
+        let subId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        let logDir = agvRoot.appendingPathComponent("brain/\(convId)/.system_generated/logs", isDirectory: true)
+        let subLogDir = agvRoot.appendingPathComponent("brain/\(subId)/.system_generated/logs", isDirectory: true)
+        try fm.createDirectory(at: annDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: subLogDir, withIntermediateDirectories: true)
+        try Data(#"{"step_index":"0","type":"USER_INPUT","content":"subagent prompt"}"#.utf8)
+            .write(to: subLogDir.appendingPathComponent("transcript.jsonl"))
+
+        // Create SQLite conversation_summaries.db
+        let dbPath = agvRoot.appendingPathComponent("conversation_summaries.db").path
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &db), SQLITE_OK)
+        let createSQL = """
+        CREATE TABLE conversation_summaries (
+            conversation_id TEXT PRIMARY KEY,
+            title TEXT,
+            preview TEXT,
+            step_count INTEGER,
+            last_modified_time TEXT,
+            workspace_uris TEXT,
+            status TEXT,
+            source TEXT,
+            project_id TEXT,
+            parent_conversation_id TEXT,
+            nesting_depth INTEGER
+        );
+        INSERT INTO conversation_summaries VALUES (
+            '\(convId)', 'Fallback DB Title', 'Preview text', 42,
+            '2026-12-05 09:30:00.123456+00:00',
+            '["file:///","file:///Users/demo/dev/eaypi"]',
+            'IDLE', 'APP', 'proj-eaypi', '', 0
+        );
+        INSERT INTO conversation_summaries VALUES (
+            '\(subId)', 'Subagent Task', 'Sub preview', 5,
+            '2026-12-05 09:31:00+00:00', '', 'IDLE', 'APP', 'proj-eaypi', '\(convId)', 1
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, createSQL, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        // Write .pbtxt with Turkish custom title
+        let pbtxt = Data(#"title:"E-Belge \304\260mzalama & Test"  last_user_view_time:{seconds:1796463177}"#.utf8)
+        try pbtxt.write(to: annDir.appendingPathComponent("\(convId).pbtxt"))
+
+        // Write Antigravity transcript.jsonl
+        let transcriptLines = [
+            #"{"step_index":"0","source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-05T09:10:00Z","content":"<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA><USER_REQUEST>\nE-Belge XML imzalama akışını düzelt.\n</USER_REQUEST>"}"#,
+            #"{"step_index":"1","source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-05T09:10:04Z","model":"gemini-4-neon-high","thinking":"internal","tool_calls":[{"name":"edit_file","args":{"Path":"/Users/demo/dev/eaypi/Sources/Signer.swift"}}]}"#,
+            #"{"step_index":"2","source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-05T09:10:05Z","content":"tool raw output"}"#,
+            #"{"step_index":"3","source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-05T09:10:08Z","model":"gemini-4-neon-high","content":"Signer.swift dosyasındaki XML canonicalization hatasını giderdim."}"#
+        ]
+        try Data(transcriptLines.joined(separator: "\n").utf8)
+            .write(to: logDir.appendingPathComponent("transcript.jsonl"))
+
+        let reader = AntigravitySessionReader(antigravityRootURL: agvRoot)
+        let projects = [AntigravityProjectInfo(id: "proj-eaypi", name: "eaypi", folderPaths: ["/Users/demo/dev/eaypi"])]
+        let conversations = reader.discoverConversations(projects: projects)
+
+        // Subagent row must be filtered out
+        XCTAssertEqual(conversations.count, 1)
+        let conv = try XCTUnwrap(conversations.first)
+        XCTAssertEqual(conv.id, convId)
+        XCTAssertEqual(conv.title, "E-Belge İmzalama & Test")
+        XCTAssertEqual(conv.cwd, "/Users/demo/dev/eaypi")
+        XCTAssertEqual(conv.projectName, "eaypi")
+        XCTAssertEqual(conv.stepCount, 42)
+        XCTAssertNotNil(conv.transcriptPath)
+
+        let extracted = reader.extractTranscript(from: conv)
+        XCTAssertEqual(extracted.turns.count, 2)
+        XCTAssertEqual(extracted.turns[0].role, .user)
+        XCTAssertEqual(extracted.turns[0].text, "E-Belge XML imzalama akışını düzelt.")
+        XCTAssertEqual(extracted.turns[1].role, .assistant)
+        XCTAssertTrue(extracted.turns[1].text.contains("XML canonicalization"))
+        XCTAssertEqual(extracted.model, "gemini-4-neon-high")
+        XCTAssertEqual(extracted.touchedFiles, ["Sources/Signer.swift"])
+    }
+
+    func testExportAntigravityToClaudeCreatesNativeTranscriptAndDiscoverableCard() throws {
+        let fm = FileManager.default
+        let agvRoot = tempRoot.appendingPathComponent("agv-to-claude", isDirectory: true)
+        let convId = "22222222-3333-4444-8555-666666666666"
+        let logDir = agvRoot.appendingPathComponent("brain/\(convId)/.system_generated/logs", isDirectory: true)
+        let workspaceDir = tempRoot.appendingPathComponent("my-project", isDirectory: true)
+        try fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workspaceDir, withIntermediateDirectories: true)
+
+        let logURL = logDir.appendingPathComponent("transcript.jsonl")
+        let transcriptLines = [
+            #"{"step_index":"0","type":"USER_INPUT","created_at":"2026-12-05T09:00:00Z","content":"<USER_REQUEST>Claude'a aktarılacak test görevi</USER_REQUEST>"}"#,
+            #"{"step_index":"1","type":"PLANNER_RESPONSE","created_at":"2026-12-05T09:00:05Z","model":"gemini-4-carbon-medium","content":"Görev analiz edildi ve hazırdır."}"#
+        ]
+        try Data(transcriptLines.joined(separator: "\n").utf8).write(to: logURL)
+
+        let conv = AntigravityConversation(
+            id: convId,
+            title: "Antigravity Test İşi",
+            preview: "Claude'a aktarılacak",
+            cwd: workspaceDir.path,
+            projectId: nil,
+            projectName: "my-project",
+            stepCount: 14,
+            lastModifiedAt: Date(),
+            transcriptPath: logURL,
+            transcriptSizeBytes: 300
+        )
+
+        // Setup isolated Claude profile + projects dir
+        let claudeProfileDir = tempRoot.appendingPathComponent("ClaudeProfile", isDirectory: true)
+        let accUuid = "6f609e5e-8961-4da9-be58-11f98202395b"
+        let orgUuid = "a356a07b-30b6-4c89-92a2-f4d7a5284836"
+        let sessionsDir = claudeProfileDir.appendingPathComponent("claude-code-sessions/\(accUuid)/\(orgUuid)", isDirectory: true)
+        let claudeProjectsDir = tempRoot.appendingPathComponent("claude-projects", isDirectory: true)
+        try fm.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+
+        let targetSlot = AccountSlot(
+            profileId: "default",
+            profileName: "Ana Profil",
+            profileDataDir: claudeProfileDir,
+            isDefaultProfile: true,
+            accountUuid: accUuid,
+            orgUuid: orgUuid,
+            sessionsDir: sessionsDir,
+            displayName: "Hesap 1",
+            sessions: [],
+            archivedIds: [],
+            usage: nil,
+            isActiveAccount: true,
+            runningPid: nil
+        )
+
+        let engine = CrossAgentTransferEngine(
+            extractor: ClaudeTranscriptExtractor(handoffRootDir: tempRoot.appendingPathComponent("handoffs")),
+            antigravityReader: AntigravitySessionReader(antigravityRootURL: agvRoot),
+            recordsFileURL: tempRoot.appendingPathComponent("records.json"),
+            codexHomeURL: tempRoot.appendingPathComponent("codex-home"),
+            claudeProjectsDirURL: claudeProjectsDir
+        )
+
+        let result = try engine.exportAntigravityToClaude(
+            conversation: conv,
+            targetAccount: targetSlot,
+            customTitle: "Antigravity'den Gelen Görev",
+            alsoWriteMarkdownHandoff: true,
+            isTurkish: true
+        )
+
+        let cliId = try XCTUnwrap(result.externalId)
+        XCTAssertEqual(result.target, .claude)
+        XCTAssertEqual(result.mode, .nativeClaudeImport)
+        XCTAssertEqual(result.extractedTurnCount, 2)
+        XCTAssertTrue(result.resumeCommand?.contains("claude --resume \(cliId)") == true)
+        XCTAssertNotNil(result.handoffFileURL)
+
+        // Verify synthesized .jsonl exists with 0600 permissions
+        let encodedDir = CrossAgentTransferEngine.encodeClaudeProjectFolderName(for: workspaceDir.path)
+        let expectedJsonl = claudeProjectsDir.appendingPathComponent("\(encodedDir)/\(cliId).jsonl")
+        XCTAssertTrue(fm.fileExists(atPath: expectedJsonl.path))
+        let jsonlPerms = try fm.attributesOfItem(atPath: expectedJsonl.path)[.posixPermissions] as? Int
+        XCTAssertEqual(jsonlPerms, 0o600)
+
+        // Verify SessionDiscovery discovers the newly written Claude Desktop card + linked transcript!
+        let discovery = SessionDiscovery(
+            claudeProjectsDir: claudeProjectsDir,
+            liveUsageReader: LiveUsageReader(claudeCLIStateFile: tempRoot.appendingPathComponent("missing.json"))
+        )
+        let profile = ProfileConfig(id: "default", name: "Ana Profil", dataDirPath: claudeProfileDir.path, isDefault: true)
+        let slots = discovery.discoverAccounts(profiles: [profile], nicknames: [:], processSnapshot: .empty)
+        let discoveredCard = try XCTUnwrap(slots.first?.sessions.first)
+        XCTAssertEqual(discoveredCard.title, "Antigravity'den Gelen Görev")
+        XCTAssertEqual(discoveredCard.cliSessionId, cliId)
+        XCTAssertEqual(discoveredCard.transcriptPath?.standardizedFileURL, expectedJsonl.standardizedFileURL)
+        XCTAssertFalse(discoveredCard.isArchived)
+
+        // Verify persisted transfer badge map
+        let recMap = engine.loadAntigravityTransferRecordsMap()
+        XCTAssertEqual(recMap[convId]?[.claude]?.externalThreadId, cliId)
+    }
+
+    func testExportAntigravityToCodexEndToEnd() throws {
+        let fm = FileManager.default
+        let isolatedCodexHome = tempRoot.appendingPathComponent("isolated-codex-agv", isDirectory: true)
+        let agvRoot = tempRoot.appendingPathComponent("agv-to-codex", isDirectory: true)
+        let convId = "33333333-4444-4555-8666-777777777777"
+        let logDir = agvRoot.appendingPathComponent("brain/\(convId)/.system_generated/logs", isDirectory: true)
+        try fm.createDirectory(at: logDir, withIntermediateDirectories: true)
+
+        let logURL = logDir.appendingPathComponent("transcript.jsonl")
+        let transcriptLines = [
+            #"{"step_index":"0","type":"USER_INPUT","created_at":"2026-12-05T09:15:00Z","content":"<USER_REQUEST>Codex'e aktarılacak Antigravity projesi</USER_REQUEST>"}"#,
+            #"{"step_index":"1","type":"PLANNER_RESPONSE","created_at":"2026-12-05T09:15:05Z","model":"gemini-4-carbon-medium","content":"Tüm entegrasyon tamamlandı, Codex üzerinden devam edebilirsiniz."}"#
+        ]
+        try Data(transcriptLines.joined(separator: "\n").utf8).write(to: logURL)
+
+        let engine = CrossAgentTransferEngine(
+            extractor: ClaudeTranscriptExtractor(handoffRootDir: tempRoot.appendingPathComponent("handoffs-codex")),
+            antigravityReader: AntigravitySessionReader(antigravityRootURL: agvRoot),
+            recordsFileURL: tempRoot.appendingPathComponent("records-codex.json"),
+            codexHomeURL: isolatedCodexHome
+        )
+        guard engine.resolveExecutable(named: "codex") != nil else {
+            throw XCTSkip("codex CLI not installed on this machine")
+        }
+
+        let conv = AntigravityConversation(
+            id: convId,
+            title: "Antigravity Codex E2E",
+            preview: "Codex aktarımı",
+            cwd: tempRoot.path,
+            stepCount: 8,
+            lastModifiedAt: Date(),
+            transcriptPath: logURL,
+            transcriptSizeBytes: 300
+        )
+
+        let result = try engine.exportAntigravityToCodex(
+            conversation: conv,
+            customTitle: "Antigravity → Codex E2E",
+            isTurkish: true
+        )
+        let tid = try XCTUnwrap(result.externalId)
+        XCTAssertFalse(tid.isEmpty)
+        XCTAssertEqual(result.target, .codex)
+        XCTAssertEqual(result.mode, .nativeCodexImport)
+        XCTAssertTrue(result.resumeCommand?.contains("codex resume \(tid)") == true)
+
+        // Verify temporary staging file inside ~/.claude/projects/-claudesync-staging/ was cleaned up!
+        let stagingPath = SessionDiscovery.defaultClaudeProjectsDir
+            .appendingPathComponent("-claudesync-staging/\(convId).jsonl")
+            .path
+        XCTAssertFalse(fm.fileExists(atPath: stagingPath))
+
+        // Verify persisted transfer record
+        let recMap = engine.loadAntigravityTransferRecordsMap()
+        XCTAssertEqual(recMap[convId]?[.codex]?.externalThreadId, tid)
     }
 
     // MARK: - Helper

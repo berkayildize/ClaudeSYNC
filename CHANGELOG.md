@@ -5,6 +5,24 @@ Each release is packaged as a standalone macOS `.dmg` under [GitHub Releases](ht
 
 ---
 
+## [v0.1.0] — 2026-12-05
+
+### Bidirectional Cross-Agent Bridge: Antigravity → Claude Code & ChatGPT Codex
+
+#### Added
+- **Dedicated `Antigravity` Sidebar Workspace (`AntigravityWorkspaceView`) + Menu Bar Shortcut:** Automatically discovers your local top-level Google Antigravity conversations (read-only SQLite `conversation_summaries.db` + `.pbtxt` Turkish/UTF-8 title decoding + `brain/<id>/.system_generated/logs/transcript.jsonl`), filtering out internal subagent threads and resolving each conversation's workspace folder & Antigravity project.
+- **Native Antigravity → Claude Code Desktop Import (0 Tokens):** Converts any Antigravity conversation (clean user requests, assistant responses, and touched file list) directly into a native Claude Code `.jsonl` transcript under `~/.claude/projects/<encoded-cwd>/<uuid>.jsonl` (`0600`) plus a pinned `local_<uuid>.json` Desktop session card in your chosen Claude account (Hesap 1 / Hesap 2). Appears right at the top of Claude Desktop's sidebar and resumes cleanly via `claude --resume <id>` with zero Anthropic tokens used.
+- **Native Antigravity → ChatGPT Codex Import (0 Tokens):** Synthesizes a clean Claude-format `.jsonl` staging transcript, invokes official `codex app-server` JSON-RPC (`externalAgentConfig/import` + `thread/name/set`) to create a native Codex rollout under `~/.codex/sessions/`, and immediately deletes the temporary staging file. Resumes natively in ChatGPT Codex Desktop and `codex resume <threadId>` with zero OpenAI tokens used.
+- **Native Antigravity Transfer Sheet (`AntigravityTransferSheet`):** Pick destination (**Claude Code** with target account selector, or **ChatGPT Codex**), customize title, save optional portable `.md` backup, and launch/reload Claude Desktop, ChatGPT Codex, or Terminal CLI with 1 click.
+
+#### Fixed
+- **Automatic `CODEX_HOME` directory creation:** Ensures `~/.codex` exists before launching `codex app-server` so fresh Codex CLI installations never fail on first import.
+
+#### Testing
+- Expanded suite to `26/26` passing tests, adding `.pbtxt` UTF-8 & octal escape decoding, workspace URI & Claude folder encoding, read-only SQLite Antigravity discovery + subagent filtering + transcript extraction, Antigravity → Claude `.jsonl` + `SessionDiscovery` roundtrip, and live Antigravity → Codex `codex app-server` E2E verification with staging cleanup.
+
+---
+
 ## [v0.0.9] — 2026-12-04
 
 ### Antigravity Live Model Picker & Explicit `--model` Resolution
